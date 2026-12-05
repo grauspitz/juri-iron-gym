@@ -4,6 +4,15 @@
 
 **设备适配：主要面向 iPhone Duo，其他机型尚未做适配。**
 
+## 应用截图
+
+<p>
+  <img src="screenshots/01.png" alt="应用截图 1" width="220" />
+  <img src="screenshots/02.png" alt="应用截图 2" width="220" />
+  <img src="screenshots/03.png" alt="应用截图 3" width="220" />
+  <img src="screenshots/04.png" alt="应用截图 4" width="220" />
+</p>
+
 ## 主要功能
 
 - 管理杠铃片规格和杆重，调整配重并记录每组重量、次数和动作。
