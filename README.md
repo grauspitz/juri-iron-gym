@@ -11,6 +11,8 @@
   <img src="screenshots/02.png" alt="应用截图 2" width="220" />
   <img src="screenshots/03.png" alt="应用截图 3" width="220" />
   <img src="screenshots/04.png" alt="应用截图 4" width="220" />
+  <img src="screenshots/05.png" alt="应用截图 5" width="220" />
+  <img src="screenshots/06.png" alt="应用截图 6" width="220" />
 </p>
 
 ## 主要功能
