@@ -13,6 +13,7 @@ struct TrainingDashboard: View {
     @State private var calendarVisible = false
     @State private var showAdvice = false
     @State private var selectedCompactTab = 0
+    @State private var showClearPlatesConfirmation = false
     var compactMenuEnabled = true
     let overviewContent: AnyView
     let statisticsContent: AnyView
@@ -78,6 +79,10 @@ struct TrainingDashboard: View {
                 dashboardContent()
             }
         }
+        .alert("清空当前装片？", isPresented: $showClearPlatesConfirmation) {
+            Button("清空", role: .destructive) { store.selected.removeAll() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("当前配重将恢复为空杆，库存和训练记录会保留。") }
     }
 
     private var outerLandscape: some View {
@@ -367,17 +372,14 @@ struct TrainingDashboard: View {
                 HStack {
                     Button("复用上一组", action: reuse).disabled(store.sets.isEmpty)
                     Spacer()
-                    Button("清空装片") { store.selected.removeAll() }
+                    Button("清空装片") { showClearPlatesConfirmation = true }
                 }.font(.caption)
             }
             Divider()
             HStack {
                 Label("组间休息", systemImage: "timer").font(.subheadline.weight(.semibold))
                 Spacer()
-                Picker("休息时长", selection: $duration) {
-                    Text("60 秒").tag(60); Text("90 秒").tag(90)
-                    Text("2 分钟").tag(120); Text("3 分钟").tag(180)
-                }.labelsHidden()
+                RestDurationMenu(duration: $duration)
             }
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if let seconds = pausedSeconds ?? deadline.map({ max(0, Int(ceil($0.timeIntervalSince(context.date)))) }) {
@@ -605,7 +607,7 @@ struct TrainingDashboard: View {
                 HStack {
                     Button("复用上一组", action: reuse).disabled(store.sets.isEmpty)
                     Spacer()
-                    Button("清空装片") { store.selected.removeAll() }.foregroundStyle(.secondary)
+                    Button("清空装片") { showClearPlatesConfirmation = true }.foregroundStyle(.secondary)
                 }.font(.subheadline)
             } else {
                 Text("请先设置目标组数并开始训练。")
@@ -628,10 +630,7 @@ struct TrainingDashboard: View {
                 }
             }
             HStack {
-                Picker("休息时长", selection: $duration) {
-                    Text("60 秒").tag(60); Text("90 秒").tag(90)
-                    Text("2 分钟").tag(120); Text("3 分钟").tag(180)
-                }
+                RestDurationMenu(duration: $duration)
                 Spacer()
                 if let seconds = pausedSeconds {
                     Button("继续") { deadline = Date().addingTimeInterval(Double(seconds)); pausedSeconds = nil }

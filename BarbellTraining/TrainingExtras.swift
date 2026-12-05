@@ -6,6 +6,8 @@ struct TrainingPlanControls: View {
     @EnvironmentObject private var store: TrainingStore
     @AppStorage("trainingPlanTarget") private var target = 10
     @State private var confirmingEnd = false
+    @State private var confirmingClear = false
+    @State private var editingPlan = false
     @State private var showStart = false
     @State private var draftReps = 10
     @State private var draftActions: [TrainingPlanAction] = []
@@ -13,6 +15,7 @@ struct TrainingPlanControls: View {
     @Binding var reps: Int
     var compact = false
     var prominentStart = false
+    var startInScreen: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -22,22 +25,19 @@ struct TrainingPlanControls: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                     if compact {
                         Button("结束训练") { TrainingSound.tap(); TrainingFeedback.adjustHaptic(); confirmingEnd = true }
-                            .font(.custom("ZCOOLQingKeHuangYou-Regular", size: 14))
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Color(red: 0.24, green: 0.13, blue: 0.29), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.purple.opacity(0.8), lineWidth: 1))
+                            .buttonStyle(ConsoleHeaderButtonStyle())
                     } else {
                         Spacer()
                         Button("结束训练") { TrainingSound.tap(); confirmingEnd = true }
                     }
                 }
                 if let actions = plan.actions {
-                    if compact, let action = actions.first(where: { TrainingStore.actionKey($0.name) == TrainingStore.actionKey(note) }) {
-                        Text("\(action.name)：\(store.completedCount(for: action))/\(action.target) 组")
+                    if compact, let action = store.plannedAction(for: note) {
+                        Text(planActionSummary(action))
                             .font(.caption).lineLimit(1)
                     } else if !compact {
                         ForEach(actions) { action in
-                            Text("\(action.name)：\(store.completedCount(for: action))/\(action.target) 组")
+                            Text(planActionSummary(action))
                                 .font(.caption).lineLimit(1)
                         }
                     }
@@ -45,6 +45,15 @@ struct TrainingPlanControls: View {
                 if store.planIsComplete {
                     Text("已完成 · 可继续记录训练").font(.caption).foregroundStyle(.green)
                 }
+                HStack {
+                    Button("编辑计划") {
+                        draftReps = reps
+                        draftActions = plan.actions ?? []
+                        editingPlan = true
+                        showStart = true
+                    }.disabled(plan.actions == nil)
+                    Button("清空计划", role: .destructive) { confirmingClear = true }
+                }.font(.caption)
             } else {
                 let todayCount = store.sets.filter { Calendar.current.isDateInToday($0.date) }.count
                 if todayCount >= target {
@@ -61,13 +70,19 @@ struct TrainingPlanControls: View {
             }
         }
         .sheet(isPresented: $showStart) {
-            TrainingPlanEntryForm(actions: $draftActions, defaultReps: draftReps) {
+            TrainingPlanEntryForm(actions: $draftActions, defaultReps: draftReps, editing: editingPlan) {
                 guard let first = draftActions.first else { return }
                 target = first.target
-                note = first.name
-                reps = first.reps ?? draftReps
                 draftActions.forEach { store.rememberCustomAction($0.name) }
-                store.activePlan = TrainingPlan(target: draftActions.reduce(0) { $0 + $1.target }, startedAt: Date(), actions: draftActions)
+                if editingPlan, var plan = store.activePlan {
+                    plan.actions = draftActions
+                    plan.target = draftActions.reduce(0) { $0 + $1.target }
+                    store.activePlan = plan
+                } else {
+                    note = first.name
+                    reps = first.reps ?? draftReps
+                    store.activePlan = TrainingPlan(target: draftActions.reduce(0) { $0 + $1.target }, startedAt: Date(), actions: draftActions)
+                }
                 showStart = false
                 TrainingSound.confirm()
             }
@@ -78,16 +93,72 @@ struct TrainingPlanControls: View {
             Button("结束训练", role: .destructive) { TrainingSound.confirm(); if compact { TrainingFeedback.confirmHaptic() }; store.finishTraining() }
             Button("继续训练", role: .cancel) {}
         } message: { Text("已记录的训练数据会保留。") }
+        .alert("清空当前计划？", isPresented: $confirmingClear) {
+            Button("清空计划", role: .destructive) { store.finishTraining() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("当前训练将结束，已记录的训练数据和历史计划会保留。") }
+    }
+    private func planActionSummary(_ action: TrainingPlanAction) -> String {
+        let weight = action.weightKg.map { " · 目标 \($0.formattedWeight) kg" } ?? ""
+        let group = action.groupType.map { " · \($0.rawValue)" } ?? ""
+        return "\(action.name)\(group)：\(store.completedCount(for: action))/\(action.target) 组\(weight)"
     }
     private func startButton(todayCount: Int) -> some View {
         Button(todayCount >= target ? "开始新训练" : "开始训练") {
             TrainingSound.tap()
             if compact { TrainingFeedback.adjustHaptic() }
+            if let startInScreen = startInScreen { startInScreen(); return }
             draftReps = reps
             draftActions = [TrainingPlanAction(name: note, target: target, reps: reps)]
+            editingPlan = false
             showStart = true
         }
         .lineLimit(1).minimumScaleFactor(0.7)
+    }
+}
+
+struct TrainingModalLayout<Content: View>: View {
+    let title: String
+    let confirmTitle: String
+    let confirmDisabled: Bool
+    let cancel: () -> Void
+    let confirm: () -> Void
+    let content: Content
+
+    init(title: String, confirmTitle: String, confirmDisabled: Bool = false,
+         cancel: @escaping () -> Void, confirm: @escaping () -> Void,
+         @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.confirmTitle = confirmTitle
+        self.confirmDisabled = confirmDisabled
+        self.cancel = cancel
+        self.confirm = confirm
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Button("取消", action: cancel)
+                    .buttonStyle(TrainingModalButtonStyle())
+                    .fixedSize()
+                Spacer(minLength: 0)
+                Text(title).font(.headline).foregroundStyle(.black)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+                Button(confirmTitle, action: confirm)
+                    .buttonStyle(TrainingModalButtonStyle(confirm: true))
+                    .disabled(confirmDisabled)
+                    .fixedSize()
+            }
+            .padding(8)
+            .frame(minHeight: 52)
+            .layoutPriority(1)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(UIColor.systemGroupedBackground))
+        .preferredColorScheme(.light)
     }
 }
 
@@ -96,57 +167,239 @@ struct TrainingPlanEntryForm: View {
     @EnvironmentObject private var store: TrainingStore
     @Binding var actions: [TrainingPlanAction]
     let defaultReps: Int
+    var cancel: (() -> Void)? = nil
+    var editing = false
     let confirm: () -> Void
+    @State private var selections: [UUID: [UUID: Int]] = [:]
+    @State private var weightInputs: [UUID: String] = [:]
+    @FocusState private var focusedWeight: UUID?
+    @State private var weightMessage: String?
+    @State private var actionToRemove: UUID?
+    @State private var historyToUse: TrainingPlan?
 
     private var valid: Bool {
         let names = actions.map { TrainingStore.actionKey($0.name) }
-        return !names.isEmpty && names.allSatisfy { !$0.isEmpty } && Set(names).count == names.count
+        return !names.isEmpty && names.allSatisfy { !$0.isEmpty } && !hasUncorrectedWeight
+    }
+
+    private var hasUncorrectedWeight: Bool {
+        actions.contains { action in
+            guard let input = weightInputs[action.id] else { return false }
+            return input != (action.weightKg ?? store.total).formattedWeight
+        }
     }
 
     var body: some View {
-        NavigationStack {
+        TrainingModalLayout(title: editing ? "编辑计划" : "开始训练", confirmTitle: editing ? "保存" : "开始训练", confirmDisabled: !valid,
+                            cancel: { if let cancel = cancel { cancel() } else { dismiss() } }, confirm: confirm) {
             Form {
+                if !editing && !store.planHistory.isEmpty {
+                    Section("历史计划") {
+                        DisclosureGroup("选择历史计划复用") {
+                            ForEach(store.planHistory, id: \.id) { plan in
+                                Button(historyTitle(plan)) { historyToUse = plan }
+                            }
+                        }
+                        Text("选择后可继续调整，确认开始时创建新计划。")
+                            .font(.footnote).foregroundColor(.secondary)
+                    }
+                }
                 ForEach($actions) { $item in
                     Section {
-                        TextField("选择或输入动作", text: $item.name).foregroundColor(.black)
+                        TextField("选择或输入动作", text: Binding(
+                            get: { item.name },
+                            set: { name in
+                                item.name = name
+                                if !editing { applyRecordedWeight(for: item.id, name: name) }
+                            }
+                        )).foregroundColor(.black)
+                            .disabled(editing && store.completedCount(for: item) > 0)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
                                 ForEach(TrainingStore.standardActions + store.customActions, id: \.self) { name in
-                                    Button(name) { item.name = name }
+                                    Button(name) {
+                                        item.name = name
+                                        if !editing { applyRecordedWeight(for: item.id, name: name) }
+                                    }
                                         .buttonStyle(TrainingTagStyle(selected: item.name == name))
+                                        .disabled(editing && store.completedCount(for: item) > 0)
                                 }
                             }
                         }
                         Stepper("目标组数：\(item.target) 组", value: $item.target, in: 1...999)
                             .foregroundColor(.black)
+                        Picker("组别", selection: Binding(
+                            get: { item.groupType ?? .working },
+                            set: { item.groupType = $0 }
+                        )) {
+                            ForEach(TrainingGroupType.allCases) { type in
+                                Text(type.rawValue).tag(type)
+                            }
+                        }.pickerStyle(.segmented)
                         Stepper("每组次数：\(item.reps ?? defaultReps) 次", value: Binding(
                             get: { item.reps ?? defaultReps },
                             set: { item.reps = $0 }
                         ), in: 1...999).foregroundColor(.black)
-                        if actions.count > 1 {
-                            Button("移除此动作", role: .destructive) { actions.removeAll { $0.id == item.id } }
+                        Stepper {
+                            HStack(spacing: 2) {
+                                Text("目标重量：")
+                                TextField("重量", text: Binding(
+                                    get: { weightInputs[item.id] ?? (item.weightKg ?? store.total).formattedWeight },
+                                    set: { weightInputs[item.id] = $0 }
+                                ))
+                                .keyboardType(.decimalPad)
+                                .focused($focusedWeight, equals: item.id)
+                                .frame(minWidth: 55, maxWidth: 85)
+                                .accessibilityLabel("目标重量，千克")
+                                Text("kg")
+                            }
+                        } onIncrement: {
+                            adjustWeight(for: item.id, increase: true)
+                        } onDecrement: {
+                            adjustWeight(for: item.id, increase: false)
+                        }.foregroundColor(.black)
+                        Button("库存矫正") { correctWeight(for: item.id) }
+                        if let input = weightInputs[item.id], input != (item.weightKg ?? store.total).formattedWeight {
+                            Text("输入后请点击库存矫正，再保存计划。")
+                                .font(.footnote).foregroundColor(.secondary)
                         }
-                    } header: { Text("动作及目标组数").foregroundColor(.black.opacity(0.7)) }
+                        if actions.count > 1 {
+                            Button("移除此动作", role: .destructive) { actionToRemove = item.id }
+                                .disabled(editing && store.completedCount(for: item) > 0)
+                        }
+                    } header: {
+                        Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
+                            .foregroundColor(.black.opacity(0.7))
+                    }
                 }
-                Button("添加动作") { actions.append(TrainingPlanAction(name: "", target: 1, reps: defaultReps)) }
+                Button {
+                    let action = TrainingPlanAction(name: "", target: 1, reps: defaultReps, weightKg: store.total, groupType: .working)
+                    selections[action.id] = store.selected
+                    actions.append(action)
+                } label: {
+                    Text("添加动作").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
                     .disabled(actions.count >= 20)
                 if !valid {
-                    Text("请填写每个动作，且不要重复添加同一动作。")
+                    Text(hasUncorrectedWeight ? "输入重量后，请点击库存矫正。" : "请填写每个动作。")
                         .foregroundColor(.secondary)
+                }
+                if editing {
+                    Text("已记录的动作不能改名或移除，以保留进度；修改目标组数会改变完成进度。")
+                        .font(.footnote).foregroundColor(.secondary)
                 }
             }
             .buttonStyle(TrainingModalButtonStyle())
             .tint(TrainingTheme.accent)
-            .navigationTitle("开始训练")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.buttonStyle(TrainingModalButtonStyle()) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("开始训练") { confirm() }.buttonStyle(TrainingModalButtonStyle(confirm: true)).disabled(!valid)
+            .onAppear {
+                for index in actions.indices where actions[index].weightKg == nil {
+                    actions[index].weightKg = store.total
+                    selections[actions[index].id] = store.selected
+                    if !editing { applyRecordedWeight(for: actions[index].id, name: actions[index].name) }
+                }
+                if !editing {
+                    for index in actions.indices where actions[index].groupType == nil {
+                        actions[index].groupType = .working
+                    }
                 }
             }
+            .alert("无法调整目标重量", isPresented: Binding(get: { weightMessage != nil }, set: { if !$0 { weightMessage = nil } })) {
+                Button("好", role: .cancel) { weightMessage = nil }
+            } message: { Text(weightMessage ?? "") }
+            .alert("移除此动作？", isPresented: Binding(get: { actionToRemove != nil }, set: { if !$0 { actionToRemove = nil } })) {
+                Button("移除", role: .destructive) {
+                    if let id = actionToRemove {
+                        actions.removeAll { $0.id == id }
+                        selections.removeValue(forKey: id)
+                        weightInputs.removeValue(forKey: id)
+                    }
+                    actionToRemove = nil
+                }
+                Button("取消", role: .cancel) { actionToRemove = nil }
+            } message: { Text("此动作将从当前计划中移除。") }
+            .alert("使用历史计划？", isPresented: Binding(get: { historyToUse != nil }, set: { if !$0 { historyToUse = nil } })) {
+                Button("替换当前内容") {
+                    if let plan = historyToUse {
+                        actions = (plan.actions ?? []).map { action in
+                            var copy = action
+                            copy.id = UUID()
+                            if copy.groupType == nil { copy.groupType = .working }
+                            return copy
+                        }
+                        selections.removeAll()
+                        weightInputs.removeAll()
+                    }
+                    historyToUse = nil
+                }
+                Button("取消", role: .cancel) { historyToUse = nil }
+            } message: { Text("当前正在编辑的计划内容将被历史计划替换。") }
         }
-        .preferredColorScheme(.light)
+    }
+
+    private func applyRecordedWeight(for id: UUID, name: String) {
+        guard let index = actions.firstIndex(where: { $0.id == id }),
+              let best = store.actionSets(name).max(by: TrainingStore.isLowerRecord) else { return }
+        actions[index].weightKg = best.weight
+        selections.removeValue(forKey: id)
+        weightInputs.removeValue(forKey: id)
+    }
+
+    private func historyTitle(_ plan: TrainingPlan) -> String {
+        let date = plan.startedAt?.formatted(date: .abbreviated, time: .shortened) ?? "未记录时间"
+        let names = (plan.actions ?? []).map { $0.name }.joined(separator: "、")
+        return "\(date) · \(names)"
+    }
+
+    private func adjustWeight(for id: UUID, increase: Bool) {
+        guard let index = actions.firstIndex(where: { $0.id == id }) else { return }
+        if let input = weightInputs[id], input != (actions[index].weightKg ?? store.total).formattedWeight {
+            focusedWeight = nil
+            weightMessage = "请先点击库存矫正，再使用加减调重。"
+            return
+        }
+        let result: WeightStepResult
+        if let current = selections[id] {
+            result = WeightStepCalculator.calculate(plates: store.plates, selected: current, increase: increase)
+        } else {
+            result = WeightStepCalculator.calculate(plates: store.plates, targetKg: actions[index].weightKg ?? store.total, barWeight: store.barWeight, increase: increase)
+        }
+        switch result {
+        case .selection(let selection):
+            applyWeight(selection, at: index)
+        case .unavailable:
+            weightMessage = "当前库存没有更\(increase ? "重" : "轻")的配重方案。"
+        case .tooManyCombinations:
+            weightMessage = "库存组合过多，请减少规格或库存数量后重试。"
+        }
+    }
+
+    private func correctWeight(for id: UUID) {
+        guard let index = actions.firstIndex(where: { $0.id == id }) else { return }
+        let input = weightInputs[id] ?? (actions[index].weightKg ?? store.total).formattedWeight
+        focusedWeight = nil
+        guard let value = Double(input.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")), value.isFinite, value >= 0 else {
+            weightMessage = "请输入有效的目标重量。"
+            return
+        }
+        switch WeightStepCalculator.nearestSelection(plates: store.plates, targetKg: value, barWeight: store.barWeight) {
+        case .selection(let selection):
+            applyWeight(selection, at: index)
+        case .unavailable:
+            weightMessage = "无法根据当前库存计算配重。"
+        case .tooManyCombinations:
+            weightMessage = "库存组合过多，请减少规格或库存数量后重试。"
+        }
+    }
+
+    private func applyWeight(_ selection: [UUID: Int], at index: Int) {
+        let id = actions[index].id
+        let weight = store.barWeight + store.plates.reduce(0) {
+            $0 + $1.kilograms * Double(selection[$1.id, default: 0]) * 2
+        }
+        selections[id] = selection
+        actions[index].weightKg = weight
+        weightInputs[id] = weight.formattedWeight
+        TrainingSound.adjust()
     }
 }
 
@@ -157,10 +410,13 @@ struct TrainingEntryForm: View {
     @Binding var action: String
     @Binding var reps: Int
     var target: Binding<Int>? = nil
+    var cancel: (() -> Void)? = nil
     let confirm: () -> Void
 
     var body: some View {
-        NavigationStack {
+        TrainingModalLayout(title: title, confirmTitle: title,
+                            confirmDisabled: action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            cancel: { if let cancel = cancel { cancel() } else { dismiss() } }, confirm: confirm) {
             Form {
                 Section {
                     TextField("选择或输入动作", text: $action)
@@ -170,7 +426,7 @@ struct TrainingEntryForm: View {
                             ForEach(Array(NSOrderedSet(array: (store.activePlan?.actions?.map { $0.name } ?? []) + TrainingStore.standardActions + store.customActions)) as? [String] ?? [], id: \.self) { name in
                                 Button(name) {
                                     action = name
-                                    if let planned = store.activePlan?.actions?.first(where: { TrainingStore.actionKey($0.name) == TrainingStore.actionKey(name) }), let plannedReps = planned.reps {
+                                    if let plannedReps = store.plannedAction(for: name)?.reps {
                                         reps = plannedReps
                                     }
                                 }
@@ -182,6 +438,12 @@ struct TrainingEntryForm: View {
                     Text("动作").foregroundColor(.black.opacity(0.7))
                 }
                 Section {
+                    if let planned = store.plannedAction(for: action) {
+                        let group = planned.groupType.map { " · \($0.rawValue)" } ?? ""
+                        let weight = planned.weightKg.map { " · 目标 \($0.formattedWeight) kg" } ?? ""
+                        Text("计划\(group)\(weight) · 当前配重 \(store.total.formattedWeight) kg")
+                            .font(.footnote).foregroundColor(.secondary)
+                    }
                     if let target = target {
                         Stepper("目标组数：\(target.wrappedValue) 组", value: target, in: 1...999)
                             .foregroundColor(.black)
@@ -195,18 +457,7 @@ struct TrainingEntryForm: View {
             .foregroundStyle(.primary)
             .buttonStyle(TrainingModalButtonStyle())
             .tint(TrainingTheme.accent)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.buttonStyle(TrainingModalButtonStyle()) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(title) { confirm() }
-                        .buttonStyle(TrainingModalButtonStyle(confirm: true))
-                        .disabled(action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
         }
-        .preferredColorScheme(.light)
     }
 }
 
@@ -312,6 +563,7 @@ struct BackupSection: View {
     @EnvironmentObject private var store: TrainingStore
     @State private var document = BackupDocument(data: Data())
     @State private var exporting = false
+    @State private var exportFilename = "蛛莉铁馆备份"
     @State private var importing = false
     @State private var pendingBackup: TrainingBackup?
     @State private var confirmRestore = false
@@ -324,13 +576,22 @@ struct BackupSection: View {
                     let encoder = JSONEncoder()
                     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                     document = BackupDocument(data: try encoder.encode(store.backup()))
+                    exportFilename = "蛛莉铁馆备份"
                     exporting = true
                 } catch { message = "无法生成备份，请重试。" }
             }
+            Button("导出训练记录供 AI 分析") {
+                do {
+                    document = BackupDocument(data: try store.analysisExport())
+                    exportFilename = "蛛莉铁馆训练记录"
+                    exporting = true
+                } catch { message = "无法生成训练记录，请重试。" }
+            }
             Button("恢复备份") { importing = true }
-            Text("备份包含规格、杆重、训练记录、训练时段、已关联的健康消耗和当前计划。恢复会覆盖当前数据。") .font(.footnote).foregroundStyle(.secondary)
+            Text("备份包含规格、杆重、训练记录、训练时段、已关联的健康消耗、当前计划和历史计划。恢复会覆盖当前数据。") .font(.footnote).foregroundStyle(.secondary)
+            Text("训练记录导出包含动作、重量、次数、时间和已关联的健康消耗，可提供给 AI 分析，不可用于恢复备份。") .font(.footnote).foregroundStyle(.secondary)
         }
-        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "蛛莉铁馆备份") { result in
+        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: exportFilename) { result in
             if case .failure = result { message = "导出失败，请重试。" }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in

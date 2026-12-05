@@ -122,6 +122,10 @@ struct EditNoteView: View {
                             var updated = store.sets[index]
                             updated.date = date
                             updated.reps = reps
+                            if TrainingStore.actionKey(updated.note ?? "") != TrainingStore.actionKey(note) {
+                                updated.planActionID = nil
+                                updated.groupType = nil
+                            }
                             updated.note = note
                             if useLoads, let bar = parsedBar {
                                 let activeLoads = loads.filter { $0.count > 0 }

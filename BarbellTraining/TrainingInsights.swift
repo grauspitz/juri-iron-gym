@@ -212,7 +212,7 @@ private struct TrainingShareCard: View {
     private var cardHeight: CGFloat { width * background.size.height / background.size.width }
     // Positions are tuned to the empty space in each bundled background image.
     private var paperWidth: CGFloat {
-        min(basePaperWidth * 1.22, width - 32, max(0, (cardHeight - paperTop - 8) * 1122 / 1402))
+        min(basePaperWidth * 1.65, width - 32, max(0, (cardHeight - paperTop - 8) * 1122 / 1402))
     }
     private var basePaperWidth: CGFloat {
         switch backgroundIndex {
@@ -241,8 +241,8 @@ private struct TrainingShareCard: View {
     }
     private var paperHeight: CGFloat { paperWidth * 1402 / 1122 }
     private var textSize: CGFloat {
-        let available = paperHeight - 82
-        return min(18, available / CGFloat(rows.count + 3) / 1.3)
+        let available = paperHeight * 0.76
+        return min(24, available / CGFloat(rows.count + 3) / 1.3)
     }
 
     var body: some View {
@@ -264,9 +264,9 @@ private struct TrainingShareCard: View {
                     }
                 }
                 .foregroundStyle(Color(red: 0.20, green: 0.13, blue: 0.19))
-                .frame(width: paperWidth - 68, alignment: .leading)
-                .padding(.leading, 39)
-                .padding(.top, 44)
+                .frame(width: paperWidth * 0.75, alignment: .leading)
+                .padding(.leading, paperWidth * 0.145)
+                .padding(.top, paperHeight * 0.13)
             }
             .frame(width: paperWidth, height: paperHeight)
             .shadow(color: .black.opacity(0.25), radius: 8, x: 2, y: 5)

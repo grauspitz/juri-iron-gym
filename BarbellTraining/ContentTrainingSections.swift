@@ -108,8 +108,8 @@ extension ContentView {
                 }.padding(.vertical, 4)
             }
             .onDelete { offsets in
-                let removed = offsets.map { sortedPlates[$0] }
-                removed.forEach { store.removePlate($0) }
+                pendingPlateDeletion = offsets.map { sortedPlates[$0] }
+                showPlateDeleteConfirmation = true
             }
             if store.plates.isEmpty { Text("还没有规格，请添加自己的杠铃片。") .foregroundStyle(.secondary) }
             if includeAdd {
@@ -129,6 +129,13 @@ extension ContentView {
         } footer: {
             Text("使用加减按钮调整数量；点击图标编辑，左滑删除规格。")
         }
+        .alert("删除杠铃片规格？", isPresented: $showPlateDeleteConfirmation) {
+            Button("删除", role: .destructive) {
+                pendingPlateDeletion.forEach { store.removePlate($0) }
+                pendingPlateDeletion = []
+            }
+            Button("取消", role: .cancel) { pendingPlateDeletion = [] }
+        } message: { Text("将删除所选规格及其库存数量，并移除当前使用的对应装片。训练记录会保留。") }
     }
 
     var sortedPlates: [Plate] {
@@ -168,12 +175,16 @@ extension ContentView {
             Button { reusePreviousSet() } label: { Label("复用上一组", systemImage: "arrow.uturn.backward") }
                 .buttonStyle(TrainingActionStyle(kind: .secondary))
                 .disabled(store.sets.isEmpty)
-            Button { store.selected.removeAll() } label: {
+            Button { showClearPlatesConfirmation = true } label: {
                 Label("清空当前装片", systemImage: "xmark.circle")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }.buttonStyle(.plain)
         }
+        .alert("清空当前装片？", isPresented: $showClearPlatesConfirmation) {
+            Button("清空", role: .destructive) { store.selected.removeAll() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("当前配重将恢复为空杆，库存和训练记录会保留。") }
     }
 
     func reusePreviousSet() {

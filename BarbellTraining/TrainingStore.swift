@@ -66,6 +66,14 @@ struct TrainingSet: Identifiable, Codable {
     var barWeight: Double? = nil
     var loads: [PlateLoad]? = nil
     var planID: UUID? = nil
+    var planActionID: UUID? = nil
+    var groupType: TrainingGroupType? = nil
+}
+
+enum TrainingGroupType: String, Codable, CaseIterable, Identifiable {
+    case warmup = "热身组"
+    case working = "正式组"
+    var id: String { rawValue }
 }
 
 struct TrainingPlanAction: Identifiable, Codable {
@@ -73,6 +81,8 @@ struct TrainingPlanAction: Identifiable, Codable {
     var name: String
     var target: Int
     var reps: Int? = nil
+    var weightKg: Double? = nil
+    var groupType: TrainingGroupType? = nil
 }
 
 struct TrainingPlan: Codable {
@@ -86,7 +96,7 @@ struct TrainingPlan: Codable {
         guard let actions = actions else { return (1...999).contains(target) }
         let names = actions.map { TrainingStore.actionKey($0.name) }
         return !actions.isEmpty && actions.count <= 20 && names.allSatisfy { !$0.isEmpty } &&
-            Set(names).count == names.count && actions.allSatisfy { (1...999).contains($0.target) && ($0.reps == nil || (1...999).contains($0.reps!)) } &&
+            Set(actions.map { $0.id }).count == actions.count && actions.allSatisfy { (1...999).contains($0.target) && ($0.reps == nil || (1...999).contains($0.reps!)) && ($0.weightKg == nil || ($0.weightKg!.isFinite && $0.weightKg! >= 0)) } &&
             target == actions.reduce(0) { $0 + $1.target }
     }
 }
@@ -108,7 +118,8 @@ extension Double {
 final class TrainingStore: ObservableObject {
     @Published var plates: [Plate] = [] { didSet { save(plates, key: "plates") } }
     @Published var sets: [TrainingSet] = [] { didSet { save(sets, key: "sets"); Task { @MainActor in TrainingWidgetBridge.shared.publish(store: self) } } }
-    @Published var activePlan: TrainingPlan? { didSet { save(activePlan, key: "activePlan"); Task { @MainActor in TrainingWidgetBridge.shared.publish(store: self) } } }
+    @Published var activePlan: TrainingPlan? { didSet { save(activePlan, key: "activePlan"); if let plan = activePlan { rememberPlan(plan) }; Task { @MainActor in TrainingWidgetBridge.shared.publish(store: self) } } }
+    @Published var planHistory: [TrainingPlan] = [] { didSet { save(planHistory, key: "planHistory") } }
     @Published var completedTrainings: [CompletedTraining] = [] { didSet { save(completedTrainings, key: "completedTrainings") } }
     @Published var celebrationID: UUID?
     @Published var recordMessage: String?
@@ -121,6 +132,7 @@ final class TrainingStore: ObservableObject {
         if let data = defaults.data(forKey: "customActions"), let saved = try? JSONDecoder().decode([String].self, from: data) { customActions = saved }
         if let data = defaults.data(forKey: "completedTrainings"), let saved = try? JSONDecoder().decode([CompletedTraining].self, from: data) { completedTrainings = saved }
         if let data = defaults.data(forKey: "activePlan"), let plan = try? JSONDecoder().decode(TrainingPlan.self, from: data), plan.isValid { activePlan = plan }
+        if let data = defaults.data(forKey: "planHistory"), let plans = try? JSONDecoder().decode([TrainingPlan].self, from: data) { planHistory = Array(plans.filter { $0.isValid && $0.actions != nil }.prefix(10)) }
         if let value = defaults.object(forKey: "barWeight") as? Double, value.isFinite, value > 0 { barWeight = value }
         if let data = defaults.data(forKey: "plates"), let saved = try? JSONDecoder().decode([Plate].self, from: data) {
             plates = saved
@@ -128,6 +140,7 @@ final class TrainingStore: ObservableObject {
         if let data = defaults.data(forKey: "sets"), let saved = try? JSONDecoder().decode([TrainingSet].self, from: data) {
             sets = saved
         }
+        save(planHistory, key: "planHistory")
     }
 
     var total: Double {
@@ -170,7 +183,17 @@ final class TrainingStore: ObservableObject {
     func completedCount(for action: TrainingPlanAction) -> Int {
         guard let plan = activePlan else { return 0 }
         let key = Self.actionKey(action.name)
-        return sets.filter { $0.planID == plan.id && Self.actionKey($0.note ?? "") == key }.count
+        let firstMatchingID = plan.actions?.first { Self.actionKey($0.name) == key }?.id
+        return sets.filter {
+            $0.planID == plan.id && ($0.planActionID == action.id ||
+                ($0.planActionID == nil && firstMatchingID == action.id && Self.actionKey($0.note ?? "") == key))
+        }.count
+    }
+
+    func plannedAction(for name: String) -> TrainingPlanAction? {
+        let key = Self.actionKey(name)
+        let matching = (activePlan?.actions ?? []).filter { Self.actionKey($0.name) == key }
+        return matching.first { completedCount(for: $0) < $0.target } ?? matching.last
     }
 
     var planProgressCount: Int {
@@ -185,10 +208,18 @@ final class TrainingStore: ObservableObject {
 
     func finishTraining() {
         guard let plan = activePlan else { return }
+        rememberPlan(plan)
         if let start = plan.startedAt, start < Date(), planCompletedCount > 0 {
             completedTrainings.insert(CompletedTraining(id: plan.id, startedAt: start, endedAt: Date()), at: 0)
         }
         activePlan = nil
+    }
+
+    private func rememberPlan(_ plan: TrainingPlan) {
+        guard plan.actions != nil else { return }
+        planHistory.removeAll { $0.id == plan.id }
+        planHistory.insert(plan, at: 0)
+        if planHistory.count > 10 { planHistory = Array(planHistory.prefix(10)) }
     }
 
     static func actionKey(_ value: String) -> String {
@@ -210,6 +241,19 @@ final class TrainingStore: ObservableObject {
         let key = Self.actionKey(action)
         guard !key.isEmpty else { return [] }
         return sets.filter { Self.actionKey($0.note ?? "") == key }
+    }
+
+    func canDeleteCustomAction(_ action: String) -> Bool {
+        let key = Self.actionKey(action)
+        return customActions.contains { Self.actionKey($0) == key }
+            && actionSets(action).isEmpty
+            && !(activePlan?.actions?.contains { Self.actionKey($0.name) == key } ?? false)
+    }
+
+    func deleteCustomAction(_ action: String) {
+        guard canDeleteCustomAction(action) else { return }
+        let key = Self.actionKey(action)
+        customActions.removeAll { Self.actionKey($0) == key }
     }
 
     static func isLowerRecord(_ lhs: TrainingSet, _ rhs: TrainingSet) -> Bool {
@@ -241,7 +285,8 @@ final class TrainingStore: ObservableObject {
             let count = selected[plate.id, default: 0]
             return count > 0 ? PlateLoad(weight: plate.weight, unit: plate.unit, count: count) : nil
         }
-        sets.insert(TrainingSet(weight: total, reps: reps, plates: Self.describe(loads), note: note, barWeight: barWeight, loads: loads, planID: activePlan?.id), at: 0)
+        let planned = plannedAction(for: note)
+        sets.insert(TrainingSet(weight: total, reps: reps, plates: Self.describe(loads), note: note, barWeight: barWeight, loads: loads, planID: activePlan?.id, planActionID: planned?.id, groupType: planned?.groupType), at: 0)
         if var plan = activePlan, plan.hasCelebrated != true,
            !wasComplete, planIsComplete {
             plan.hasCelebrated = true
@@ -259,7 +304,23 @@ final class TrainingStore: ObservableObject {
         return text.isEmpty ? "空杆" : text
     }
 
-    func backup() -> TrainingBackup { TrainingBackup(version: 1, plates: plates, sets: sets, barWeight: barWeight, activePlan: activePlan, completedTrainings: completedTrainings, customActions: customActions) }
+    func backup() -> TrainingBackup { TrainingBackup(version: 1, plates: plates, sets: sets, barWeight: barWeight, activePlan: activePlan, completedTrainings: completedTrainings, customActions: customActions, planHistory: planHistory) }
+
+    func analysisExport() throws -> Data {
+        let export = TrainingAnalysisExport(
+            exportedAt: Date(),
+            sets: sets.sorted { $0.date < $1.date }.map {
+                TrainingAnalysisExport.SetRecord(date: $0.date, action: $0.note, weightKg: $0.weight, reps: $0.reps, sessionID: $0.planID, groupType: $0.groupType)
+            },
+            sessions: completedTrainings.sorted { $0.startedAt < $1.startedAt }.map {
+                TrainingAnalysisExport.Session(id: $0.id, startedAt: $0.startedAt, endedAt: $0.endedAt, healthCaloriesKcal: $0.healthCalories)
+            }
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(export)
+    }
 
     func restore(_ backup: TrainingBackup) {
         plates = backup.plates
@@ -270,11 +331,35 @@ final class TrainingStore: ObservableObject {
         activePlan = backup.activePlan
         completedTrainings = backup.completedTrainings ?? []
         if let actions = backup.customActions { customActions = actions }
+        planHistory = Array((backup.planHistory ?? []).prefix(10))
     }
 
     private func save<T: Encodable>(_ value: T, key: String) {
         if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }
     }
+}
+
+private struct TrainingAnalysisExport: Encodable {
+    struct SetRecord: Encodable {
+        var date: Date
+        var action: String?
+        var weightKg: Double
+        var reps: Int
+        var sessionID: UUID?
+        var groupType: TrainingGroupType?
+    }
+
+    struct Session: Encodable {
+        var id: UUID
+        var startedAt: Date
+        var endedAt: Date
+        var healthCaloriesKcal: Double?
+    }
+
+    var version = 1
+    var exportedAt: Date
+    var sets: [SetRecord]
+    var sessions: [Session]
 }
 
 struct TrainingBackup: Codable {
@@ -285,11 +370,12 @@ struct TrainingBackup: Codable {
     var activePlan: TrainingPlan? = nil
     var completedTrainings: [CompletedTraining]? = nil
     var customActions: [String]? = nil
+    var planHistory: [TrainingPlan]? = nil
 
     var isValid: Bool {
         (completedTrainings ?? []).allSatisfy { $0.startedAt < $0.endedAt && ($0.healthCalories == nil || ($0.healthCalories!.isFinite && $0.healthCalories! >= 0)) } &&
         Set((completedTrainings ?? []).map { $0.id }).count == (completedTrainings ?? []).count &&
-        version == 1 && (activePlan == nil || activePlan!.isValid) && barWeight.isFinite && barWeight > 0 && barWeight <= 1000 &&
+        version == 1 && (activePlan == nil || activePlan!.isValid) && (planHistory ?? []).allSatisfy { $0.isValid && $0.actions != nil } && barWeight.isFinite && barWeight > 0 && barWeight <= 1000 &&
         Set(plates.map { $0.id }).count == plates.count && Set(sets.map { $0.id }).count == sets.count &&
         plates.allSatisfy { $0.weight.isFinite && $0.weight > 0 && $0.weight <= 1000 && ["kg", "lb"].contains($0.unit) && (0...20).contains($0.availablePairs ?? 1) } &&
         sets.allSatisfy { set in

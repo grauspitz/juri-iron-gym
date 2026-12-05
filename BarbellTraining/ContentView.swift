@@ -20,7 +20,7 @@ struct ContentView: View {
     @State var recordAction = ""
     @State var recordReps = 10
     @State var restDeadline: Date?
-    @State var restDuration = 90
+    @State var restDuration = 180
     @State var restTotalDuration = 90
     @State var pausedRestSeconds: Int?
     @State var showFullLayout = false
@@ -35,7 +35,6 @@ struct ContentView: View {
     @State var foldedCustomActionDraft = ""
     @State var isHorizontalFolded = false
     @State var isTrainingMode = false
-    @State var trainingModeManuallyOpened = false
     @State var hasStartedTrainingMode = false
     @State var fullTrainingStartup = false
     @State var isTrainingModeExiting = false
@@ -52,8 +51,12 @@ struct ContentView: View {
     @State var editingTodaySet: TrainingSet?
     @State var selectedTodaySetID: UUID?
     @State var reuseMessage: String?
+    @State var planWeightMessage: String?
     @State var pendingTodayDelete: [UUID] = []
     @State var showTodayDeleteConfirmation = false
+    @State var pendingPlateDeletion: [Plate] = []
+    @State var showPlateDeleteConfirmation = false
+    @State var showClearPlatesConfirmation = false
     @AppStorage("plateSortAscending") var plateSortAscending = false
     @AppStorage("trainingStartupStyle") var trainingStartupStyle = "automatic"
     @AppStorage("trainingStartupSound") var trainingStartupSound = true
@@ -77,7 +80,7 @@ struct ContentView: View {
                         let fold = horizontalFold(in: geometry) ?? CGRect(x: 0, y: geometry.size.height * 0.45, width: geometry.size.width, height: 0)
                         let leadingInset = safeGeometry.safeAreaInsets.leading
                         let trailingInset = safeGeometry.safeAreaInsets.trailing
-                        FoldedTrainingView(fold: fold, height: geometry.size.height, width: geometry.size.width, isLandscape: geometry.size.width > geometry.size.height, leadingInset: leadingInset, trailingInset: trailingInset, bottomInset: safeGeometry.safeAreaInsets.bottom, reps: $reps, note: $note, deadline: $restDeadline, pausedSeconds: $pausedRestSeconds, duration: $restDuration, totalDuration: $restTotalDuration, showFullLayout: $showFullLayout, menuFocus: $arcadeMenuFocus, selectedPlateID: $selectedFoldedPlateID, showWeightCalculator: $showFoldedWeightCalculator, pendingWeightSelection: $pendingFoldedWeightSelection, showCustomActionEditor: $showFoldedCustomActionEditor, customActionDraft: $foldedCustomActionDraft, fullLayout: AnyView(foldedFullLayout), menuBack: closeTrainingMenu, menuConfirm: confirmFocusedTrainingMenu, record: recordSet, reuse: reusePreviousSet, exit: exitTrainingMode, fullStartup: fullTrainingStartup, isExiting: isTrainingModeExiting)
+                        FoldedTrainingView(fold: fold, height: geometry.size.height, width: geometry.size.width, isLandscape: geometry.size.width > geometry.size.height, leadingInset: leadingInset, trailingInset: trailingInset, bottomInset: safeGeometry.safeAreaInsets.bottom, reps: $reps, note: $note, deadline: $restDeadline, pausedSeconds: $pausedRestSeconds, duration: $restDuration, totalDuration: $restTotalDuration, showFullLayout: $showFullLayout, menuFocus: $arcadeMenuFocus, selectedPlateID: $selectedFoldedPlateID, showWeightCalculator: $showFoldedWeightCalculator, pendingWeightSelection: $pendingFoldedWeightSelection, showCustomActionEditor: $showFoldedCustomActionEditor, customActionDraft: $foldedCustomActionDraft, fullLayout: AnyView(foldedFullLayout), recordForm: AnyView(recordForm), showRecordForm: $showRecordForm, menuBack: closeTrainingMenu, menuConfirm: confirmFocusedTrainingMenu, record: recordSet, reuse: reusePreviousSet, exit: exitTrainingMode, fullStartup: fullTrainingStartup, isExiting: isTrainingModeExiting)
                             .transition(.opacity)
                     } else {
                         dashboard.transition(.opacity)
@@ -88,7 +91,7 @@ struct ContentView: View {
                 .onAppear {
                     isTrainingLandscape = geometry.size.width > geometry.size.height
                     isHorizontalFolded = horizontalFold(in: geometry) != nil
-                    if isHorizontalFolded { beginTrainingMode(manual: false) }
+                    if isHorizontalFolded { beginTrainingMode() }
                 }
                 .onChange(of: geometry.size) { size in
                     isTrainingLandscape = size.width > size.height
@@ -97,9 +100,7 @@ struct ContentView: View {
                     isHorizontalFolded = folded
                     if folded {
                         if isTrainingModeExiting { trainingExitTask?.cancel(); isTrainingModeExiting = false }
-                        if !isTrainingMode { beginTrainingMode(manual: false) }
-                    } else if !trainingModeManuallyOpened && isTrainingMode {
-                        closeTrainingMode()
+                        if !isTrainingMode { beginTrainingMode() }
                     }
                     showFullLayout = false
                 }
@@ -119,6 +120,9 @@ struct ContentView: View {
             .alert("无法复用上一组", isPresented: Binding(get: { reuseMessage != nil }, set: { if !$0 { reuseMessage = nil } })) {
                 Button("好", role: .cancel) { reuseMessage = nil }
             } message: { Text(reuseMessage ?? "") }
+            .alert("无法自动配重", isPresented: Binding(get: { planWeightMessage != nil }, set: { if !$0 { planWeightMessage = nil } })) {
+                Button("好", role: .cancel) { planWeightMessage = nil }
+            } message: { Text(planWeightMessage ?? "") }
             .alert("结束本次训练？", isPresented: $showFinishAfterVictory) {
                 Button("结束训练") {
                     TrainingSound.confirm()
@@ -130,28 +134,9 @@ struct ContentView: View {
             .alert("请先开始训练", isPresented: $showStartRequired) {
                 Button("好", role: .cancel) {}
             } message: { Text("开始训练并设置目标后，才能记录组数。") }
-            .sheet(isPresented: $showRecordForm) {
-                TrainingEntryForm(title: "记录这一组", action: $recordAction, reps: $recordReps) {
-                    guard store.activePlan != nil else { showRecordForm = false; showStartRequired = true; return }
-                    note = recordAction.trimmingCharacters(in: .whitespacesAndNewlines)
-                    reps = recordReps
-                    store.rememberCustomAction(note)
-                    store.record(reps: reps, note: note)
-                    if let actions = store.activePlan?.actions,
-                       let currentIndex = actions.firstIndex(where: { TrainingStore.actionKey($0.name) == TrainingStore.actionKey(note) }),
-                       store.completedCount(for: actions[currentIndex]) >= actions[currentIndex].target {
-                        let remaining = Array(actions.dropFirst(currentIndex + 1)) + Array(actions.prefix(currentIndex))
-                        if let next = remaining.first(where: { store.completedCount(for: $0) < $0.target }) {
-                            note = next.name
-                            if let plannedReps = next.reps { reps = plannedReps }
-                        }
-                    }
-                    pausedRestSeconds = nil
-                    restTotalDuration = restDuration
-                    restDeadline = Date().addingTimeInterval(Double(restDuration))
-                    showRecordForm = false
-                }
-                .presentationDetents(isHorizontalFolded ? [.fraction(0.5)] : [.large])
+            .sheet(isPresented: Binding(get: { !isTrainingMode && showRecordForm }, set: { showRecordForm = $0 })) {
+                recordForm
+                    .presentationDetents([.large])
             }
             .fullScreenCover(isPresented: Binding(get: { !isTrainingMode && showTools }, set: { showTools = $0 })) { toolsPage }
             .fullScreenCover(isPresented: Binding(get: { !isTrainingMode && showOverview }, set: { showOverview = $0 })) { overviewPage }
@@ -180,6 +165,11 @@ struct ContentView: View {
                 note = restored.action
                 reps = restored.reps
             } else {
+                if note.isEmpty, let actions = store.activePlan?.actions,
+                   let action = actions.first(where: { store.completedCount(for: $0) < $0.target }) {
+                    note = action.name
+                    if let plannedReps = action.reps { reps = plannedReps }
+                }
                 syncRestActivity()
             }
             await advice.refresh(sets: store.sets)
@@ -197,6 +187,14 @@ struct ContentView: View {
         }
         .onChange(of: restDeadline) { _ in syncRestActivity() }
         .onChange(of: pausedRestSeconds) { _ in syncRestActivity() }
+        .onChange(of: store.activePlan?.id) { planID in
+            if planID == nil {
+                restDeadline = nil
+                pausedRestSeconds = nil
+            } else if let action = store.activePlan?.actions?.first {
+                applyPlanWeight(action)
+            }
+        }
         .onChange(of: note) { _ in syncRestActivity() }
         .onChange(of: reps) { _ in syncRestActivity() }
         .onChange(of: store.total) { _ in syncRestActivity() }
@@ -238,25 +236,38 @@ struct ContentView: View {
         print("{\"training_start_event\":\"tap\",\"timestamp_ms\":\(Int(Date().timeIntervalSince1970 * 1000))}")
         TrainingFeedback.tap()
         print("{\"training_start_event\":\"feedback_finished\",\"timestamp_ms\":\(Int(Date().timeIntervalSince1970 * 1000))}")
-        beginTrainingMode(manual: true)
+        beginTrainingMode()
         print("{\"training_start_event\":\"mode_requested\",\"timestamp_ms\":\(Int(Date().timeIntervalSince1970 * 1000))}")
         DispatchQueue.main.async {
             print("{\"training_start_event\":\"main_queue_resumed\",\"timestamp_ms\":\(Int(Date().timeIntervalSince1970 * 1000))}")
         }
     }
 
-    func beginTrainingMode(manual: Bool) {
+    func beginTrainingMode() {
         trainingExitTask?.cancel()
         isTrainingModeExiting = false
-        trainingModeManuallyOpened = manual
         fullTrainingStartup = trainingStartupStyle == "full" || (trainingStartupStyle == "automatic" && !hasStartedTrainingMode)
         hasStartedTrainingMode = true
         isTrainingMode = true
+        if let actions = store.activePlan?.actions,
+           let action = actions.first(where: { store.completedCount(for: $0) < $0.target }) {
+            applyPlanWeight(action)
+        }
+    }
+
+    func applyPlanWeight(_ action: TrainingPlanAction) {
+        guard let weight = action.weightKg else { return }
+        switch WeightStepCalculator.exactSelection(plates: store.plates, selected: store.selected, targetKg: weight, barWeight: store.barWeight) {
+        case .selection(let selection):
+            store.selected = selection
+        case .unavailable, .tooManyCombinations:
+            let message = "计划目标为 \(weight.formattedWeight) kg，当前库存无法确定对应配重，已保留现有装片，请手动调整。"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { planWeightMessage = message }
+        }
     }
 
     func exitTrainingMode() {
         TrainingFeedback.tap()
-        trainingModeManuallyOpened = false
         closeTrainingMode()
     }
 
@@ -287,6 +298,39 @@ struct ContentView: View {
     func syncRestActivity() {
         TrainingWidgetBridge.shared.syncRest(deadline: restDeadline, paused: pausedRestSeconds,
                                              action: note, weight: store.total, reps: reps)
+    }
+
+    var recordForm: some View {
+        TrainingEntryForm(title: "记录这一组", action: $recordAction, reps: $recordReps, cancel: { showRecordForm = false }) {
+            guard store.activePlan != nil else { showRecordForm = false; showStartRequired = true; return }
+            note = recordAction.trimmingCharacters(in: .whitespacesAndNewlines)
+            reps = recordReps
+            store.rememberCustomAction(note)
+            let recordedActionID = store.plannedAction(for: note)?.id
+            store.record(reps: reps, note: note)
+            if let actions = store.activePlan?.actions,
+               let currentIndex = actions.firstIndex(where: { $0.id == recordedActionID }),
+               store.completedCount(for: actions[currentIndex]) >= actions[currentIndex].target {
+                let remaining = Array(actions.dropFirst(currentIndex + 1)) + Array(actions.prefix(currentIndex))
+                if let next = remaining.first(where: { store.completedCount(for: $0) < $0.target }) {
+                    note = next.name
+                    if let plannedReps = next.reps { reps = plannedReps }
+                    if isTrainingMode, let weight = next.weightKg {
+                        switch WeightStepCalculator.exactSelection(plates: store.plates, selected: store.selected, targetKg: weight, barWeight: store.barWeight) {
+                        case .selection(let selection):
+                            store.selected = selection
+                        case .unavailable, .tooManyCombinations:
+                            let message = "下一段目标为 \(weight.formattedWeight) kg，当前库存无法确定对应配重，已保留现有装片，请手动调整。"
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { planWeightMessage = message }
+                        }
+                    }
+                }
+            }
+            pausedRestSeconds = nil
+            restTotalDuration = restDuration
+            restDeadline = Date().addingTimeInterval(Double(restDuration))
+            showRecordForm = false
+        }
     }
 
     func recordSet() {

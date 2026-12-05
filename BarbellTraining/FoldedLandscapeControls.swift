@@ -6,12 +6,12 @@ extension FoldedTrainingView {
         GeometryReader { geometry in
             let gripWidth = min(geometry.size.width * 0.23, max(125, geometry.size.width * 0.19))
             HStack(spacing: 0) {
-                switchGrip(isLeft: true).frame(width: gripWidth).zIndex(1)
+                switchGrip(isLeft: true).frame(width: gripWidth).zIndex(1).disabled(showPlanEditor || showRecordForm)
                 landscapeScreen
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: max(0, geometry.size.width - gripWidth * 2), height: geometry.size.height)
                     .contentShape(Rectangle())
                     .clipped()
-                switchGrip(isLeft: false).frame(width: gripWidth).zIndex(1)
+                switchGrip(isLeft: false).frame(width: gripWidth).zIndex(1).disabled(showPlanEditor || showRecordForm)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .background(Color.black)
@@ -33,8 +33,24 @@ extension FoldedTrainingView {
             } else if scenePrepared {
                 display
             }
+            if !showFullLayout && !showWeightCalculator && !showCustomActionEditor && scenePrepared {
+                VStack {
+                    Spacer()
+                    HStack {
+                        TrainingPlanControls(note: $note, reps: $reps, compact: true, startInScreen: openPlanEditor)
+                            .foregroundStyle(.white)
+                            .padding(8)
+                            .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
+                            .frame(maxWidth: 260, alignment: .leading)
+                        Spacer()
+                    }
+                }
+                .padding(8)
+            }
             if showCustomActionEditor { customActionEditor }
-            if let hint = menuHint, showFullLayout {
+            if showPlanEditor { planEditor }
+            if showRecordForm { screenRecordForm }
+            if let hint = menuHint {
                 VStack {
                     Spacer()
                     Text(hint).font(.caption.weight(.semibold)).foregroundStyle(.white)
@@ -66,33 +82,37 @@ extension FoldedTrainingView {
                 if isLeft {
                     joystick(size: stickSize, color: .pink, label: "取消或返回") { closeScreenMenu() }
                     VStack(spacing: 0) {
-                        controllerKey("▲", label: "增加每组次数", size: keySize) { if reps < 999 { reps += 1; TrainingFeedback.adjust() } }
+                        controllerKey("▲", label: "增加每组次数", caption: "次数+", size: keySize) { if reps < 999 { reps += 1; TrainingFeedback.adjust() } }
                         HStack(spacing: keySize * 0.55) {
-                            controllerKey("◀", label: "选择上一个动作", size: keySize) { selectAdjacentAction(-1) }
-                            controllerKey("▶", label: "选择下一个动作", size: keySize) { selectAdjacentAction(1) }
+                            controllerKey("◀", label: "选择上一个动作", caption: "上个动作", size: keySize) { selectAdjacentAction(-1) }
+                            controllerKey("▶", label: "选择下一个动作", caption: "下个动作", size: keySize) { selectAdjacentAction(1) }
                         }
-                        controllerKey("▼", label: "减少每组次数", size: keySize) { if reps > 1 { reps -= 1; TrainingFeedback.adjust() } }
+                        controllerKey("▼", label: "减少每组次数", caption: "次数−", size: keySize) { if reps > 1 { reps -= 1; TrainingFeedback.adjust() } }
                     }
-                    controllerKey("−", label: "返回", size: keySize) { closeScreenMenu() }
+                    controllerKey("−", label: "返回", caption: "返回", size: keySize) { closeScreenMenu() }
                     restMenu.scaleEffect(min(1, geometry.size.width / 140))
                         .frame(height: max(34, keySize))
+                        .overlay(alignment: .top) {
+                            Text("休息设置").font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white).offset(y: -8).allowsHitTesting(false)
+                        }
                     gripButton("自定义动作", symbol: "pencil") {
                         customActionDraft = note; showCustomActionEditor = true
                     }
                 } else {
                     VStack(spacing: 0) {
-                        controllerKey("Y", label: "完整功能", size: keySize) { showWeightCalculator = false; showFullLayout = true }
+                        controllerKey("Y", label: "完整功能", caption: "完整功能", size: keySize) { showWeightCalculator = false; showFullLayout = true }
                         HStack(spacing: keySize * 0.55) {
-                            controllerKey("X", label: "配重设置", size: keySize) { showFullLayout = false; showWeightCalculator = true }
-                            controllerKey("B", label: "返回", size: keySize) { closeScreenMenu() }
+                            controllerKey("X", label: "配重设置", caption: "配重", size: keySize) { showFullLayout = false; showWeightCalculator = true }
+                            controllerKey("B", label: "返回", caption: "返回", size: keySize) { closeScreenMenu() }
                         }
-                        controllerKey("A", label: "确认", size: keySize) { confirmScreenMenu() }
+                        controllerKey("A", label: "确认", caption: "确认", size: keySize) { confirmScreenMenu() }
                     }
                     joystick(size: stickSize, color: .cyan, label: "确认选择") { confirmScreenMenu() }
                     gripButton("记录这一组", symbol: "checkmark") { TrainingFeedback.confirm(); record() }
                     HStack(spacing: gap) {
                         gripButton("复用上一组", symbol: "arrow.clockwise", vertical: true, height: rowHeight) { TrainingFeedback.confirm(); reuse() }
-                        gripButton("清空配重", symbol: "trash", vertical: true, height: rowHeight) { TrainingFeedback.tap(); store.selected.removeAll() }
+                        gripButton("清空配重", symbol: "trash", vertical: true, height: rowHeight) { TrainingFeedback.tap(); showClearPlatesConfirmation = true }
                     }
                     HStack(spacing: gap) {
                         gripButton("配重设置", symbol: "gearshape", vertical: true, height: rowHeight) { showFullLayout = false; showWeightCalculator = true }
@@ -117,9 +137,15 @@ extension FoldedTrainingView {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.8), value: shutdownStage >= 4)
     }
 
-    func controllerKey(_ title: String, label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+    func controllerKey(_ title: String, label: String, caption: String? = nil, size: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: max(14, size * 0.48), weight: .bold))
+            VStack(spacing: 0) {
+                Text(title).font(.system(size: caption == nil ? max(14, size * 0.48) : max(13, size * 0.34), weight: .bold))
+                if let caption = caption {
+                    Text(caption).font(.system(size: max(7, size * 0.16), weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                }
+            }
                 .foregroundStyle(Color.white.opacity(0.9))
                 .frame(width: max(44, size), height: max(44, size))
                 .background {
@@ -142,6 +168,16 @@ extension FoldedTrainingView {
                 menuFocus = menuFocus < 0 ? 0 : (menuFocus + direction + 3) % 3
                 TrainingFeedback.adjustHaptic()
             }
+        }
+        .overlay {
+            VStack(spacing: 2) {
+                Text(label == "取消或返回" ? "点按返回" : "点按确认")
+                Text("完整功能中滑动选择")
+            }
+            .font(.system(size: max(8, size * 0.11), weight: .semibold))
+            .foregroundStyle(.white.opacity(0.9))
+            .multilineTextAlignment(.center)
+            .allowsHitTesting(false)
         }
     }
 

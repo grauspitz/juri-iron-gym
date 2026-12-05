@@ -4,6 +4,7 @@ struct FoldedTrainingHUD: View {
     @EnvironmentObject private var store: TrainingStore
     @Environment(\.handheldControls) private var handheldControls
     @Binding var note: String
+    @State private var actionToDelete: String?
     let reps: Int
     let totalWeight: Double
     let barWeight: Double
@@ -38,6 +39,16 @@ struct FoldedTrainingHUD: View {
                               y: size.height * (informationY < 0.5 ? 0.40 : 0.75))
             }
         }
+        .alert("删除自定义动作？", isPresented: Binding(get: { actionToDelete != nil }, set: { if !$0 { actionToDelete = nil } })) {
+            Button("删除", role: .destructive) {
+                if let action = actionToDelete, store.canDeleteCustomAction(action) {
+                    store.deleteCustomAction(action)
+                    if TrainingStore.actionKey(note) == TrainingStore.actionKey(action) { note = TrainingStore.standardActions[0] }
+                }
+                actionToDelete = nil
+            }
+            Button("取消", role: .cancel) { actionToDelete = nil }
+        } message: { Text("仅删除没有训练记录且未加入当前计划的自定义动作。") }
     }
 
     @ViewBuilder private func modeButtons(height: CGFloat) -> some View {
@@ -74,8 +85,13 @@ struct FoldedTrainingHUD: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if store.canDeleteCustomAction(name) {
+                Button("删除动作", role: .destructive) { actionToDelete = name }
+            }
+        }
         .accessibilityLabel("\(name)\(selected ? "，已选择" : "")")
-        .accessibilityHint("选择动作会替换备注内容")
+        .accessibilityHint(store.canDeleteCustomAction(name) ? "选择动作；长按可删除" : "选择动作会替换备注内容")
     }
 
     private func fightHUD(width: CGFloat) -> some View {

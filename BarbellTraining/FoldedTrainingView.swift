@@ -27,6 +27,12 @@ struct FoldedTrainingView: View {
     @State var controlContentHeight: CGFloat = 0
     @State var menuConfirmRequest = 0
     @State var menuHint: String?
+    @State var showPlanEditor = false
+    @State var showDeleteActionConfirmation = false
+    @State var showClearPlatesConfirmation = false
+    @State var planDraftActions: [TrainingPlanAction] = []
+    @State var planDraftReps = 10
+    @AppStorage("trainingPlanTarget") var planTarget = 10
     @FocusState var customActionFocused: Bool
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.scenePhase) var scenePhase
@@ -64,6 +70,8 @@ struct FoldedTrainingView: View {
     @Binding var showCustomActionEditor: Bool
     @Binding var customActionDraft: String
     let fullLayout: AnyView
+    let recordForm: AnyView
+    @Binding var showRecordForm: Bool
     let menuBack: () -> Void
     let menuConfirm: () -> Bool
     let record: () -> Void
@@ -104,7 +112,11 @@ struct FoldedTrainingView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: max(0, fold.minY))
                 .clipped()
-                .overlay { if showCustomActionEditor { customActionEditor } }
+                .overlay {
+                    if showCustomActionEditor { customActionEditor }
+                    if showPlanEditor { planEditor }
+                    if showRecordForm { screenRecordForm }
+                }
         .scaleEffect(x: 1, y: reduceMotion || (screenPowered && !isExiting) ? 1 : 0.006, anchor: .center)
         .opacity(reduceMotion || screenPowered ? 1 : 0)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.5).delay(isExiting ? 2.4 : 0), value: screenPowered && !isExiting)
@@ -186,6 +198,10 @@ struct FoldedTrainingView: View {
         .environment(\.handheldControls, true)
         .environment(\.trainingModeUI, true)
         .environment(\.trainingLandscape, isLandscape)
+        .alert("清空当前装片？", isPresented: $showClearPlatesConfirmation) {
+            Button("清空", role: .destructive) { store.selected.removeAll() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("当前配重将恢复为空杆，库存和训练记录会保留。") }
         .allowsHitTesting(!isExiting)
         .task(id: isExiting) {
             if !isExiting { await startAnimation() }
@@ -313,6 +329,39 @@ struct FoldedTrainingView: View {
         store.rememberCustomAction(note)
         customActionFocused = false
         showCustomActionEditor = false
+    }
+
+    func openPlanEditor() {
+        planDraftReps = reps
+        planDraftActions = [TrainingPlanAction(name: note, target: planTarget, reps: reps)]
+        showPlanEditor = true
+    }
+
+    var screenRecordForm: some View {
+        GeometryReader { geometry in
+            recordForm
+                .frame(width: max(0, geometry.size.width - 16), height: max(0, geometry.size.height - 16))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+        }
+    }
+
+    var planEditor: some View {
+        GeometryReader { geometry in
+            TrainingPlanEntryForm(actions: $planDraftActions, defaultReps: planDraftReps, cancel: { showPlanEditor = false }) {
+                guard let first = planDraftActions.first else { return }
+                planTarget = first.target
+                note = first.name
+                reps = first.reps ?? planDraftReps
+                planDraftActions.forEach { store.rememberCustomAction($0.name) }
+                store.activePlan = TrainingPlan(target: planDraftActions.reduce(0) { $0 + $1.target }, startedAt: Date(), actions: planDraftActions)
+                showPlanEditor = false
+                TrainingSound.confirm()
+            }
+            .frame(width: max(0, geometry.size.width - 16), height: max(0, geometry.size.height - 16))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+        }
     }
 
     var sortedPlates: [Plate] {

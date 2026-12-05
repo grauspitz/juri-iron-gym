@@ -99,6 +99,51 @@ struct WeightCalculatorSection: View {
     }
 }
 
+struct RestDurationMenu<Label: View, Extra: View>: View {
+    @Binding var duration: Int
+    let label: () -> Label
+    let extra: () -> Extra
+    @State private var showCustom = false
+    @State private var customSeconds = ""
+
+    init(duration: Binding<Int>, @ViewBuilder label: @escaping () -> Label, @ViewBuilder extra: @escaping () -> Extra) {
+        self._duration = duration
+        self.label = label
+        self.extra = extra
+    }
+
+    var body: some View {
+        Menu {
+            extra()
+            ForEach([60, 90, 120, 180, 240, 300], id: \.self) { seconds in
+                Button(Self.title(seconds)) { duration = seconds }
+            }
+            Button("自定义时长…") {
+                customSeconds = String(duration)
+                showCustom = true
+            }
+        } label: { label() }
+        .alert("自定义休息时长", isPresented: $showCustom) {
+            TextField("秒数", text: $customSeconds).keyboardType(.numberPad)
+            Button("确定") {
+                if let seconds = Int(customSeconds), (1...3600).contains(seconds) { duration = seconds }
+            }.disabled(!(Int(customSeconds).map { (1...3600).contains($0) } ?? false))
+            Button("取消", role: .cancel) {}
+        } message: { Text("请输入 1 至 3600 秒。") }
+    }
+
+    static func title(_ seconds: Int) -> String {
+        if seconds >= 60 && seconds % 60 == 0 { return "\(seconds / 60) 分钟" }
+        return "\(seconds) 秒"
+    }
+}
+
+extension RestDurationMenu where Label == Text, Extra == EmptyView {
+    init(duration: Binding<Int>) {
+        self.init(duration: duration, label: { Text(Self.title(duration.wrappedValue)) }, extra: { EmptyView() })
+    }
+}
+
 struct RestTimerSection: View {
     @Binding var deadline: Date?
     @Binding var duration: Int
@@ -106,11 +151,10 @@ struct RestTimerSection: View {
 
     var body: some View {
         Section("组间休息") {
-            Picker("休息时长", selection: $duration) {
-                Text("60 秒").tag(60)
-                Text("90 秒").tag(90)
-                Text("2 分钟").tag(120)
-                Text("3 分钟").tag(180)
+            HStack {
+                Text("休息时长")
+                Spacer()
+                RestDurationMenu(duration: $duration)
             }
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if let seconds = pausedSeconds ?? deadline.map({ max(0, Int(ceil($0.timeIntervalSince(context.date)))) }) {
@@ -132,16 +176,83 @@ struct RestTimerSection: View {
     }
 }
 
-private enum WeightStepResult {
+enum WeightStepResult {
     case selection([UUID: Int])
     case unavailable
     case tooManyCombinations
 }
 
-private enum WeightStepCalculator {
+enum WeightStepCalculator {
     private struct Candidate {
         var selection: [UUID: Int]
         var changes: Int
+    }
+
+    static func nearestSelection(plates: [Plate], targetKg: Double, barWeight: Double) -> WeightStepResult {
+        let scale = 1_000_000.0
+        let maxSide = plates.reduce(0.0) { $0 + $1.kilograms * Double(max(0, min($1.availablePairs ?? 1, 20))) }
+        let targetSide = min(max(0, (targetKg - barWeight) / 2), maxSide)
+        let target = Int((targetSide * scale).rounded())
+        let maxPlate = plates.filter { ($0.availablePairs ?? 1) > 0 }.map { Int(($0.kilograms * scale).rounded()) }.max() ?? 0
+        let bound = target + maxPlate
+        var states: [Int: [UUID: Int]] = [0: [:]]
+        for plate in plates {
+            let weight = Int((plate.kilograms * scale).rounded())
+            guard weight > 0 else { continue }
+            let limit = max(0, min(plate.availablePairs ?? 1, 20))
+            var next = states
+            for (sum, selection) in states {
+                for count in 1...max(limit, 1) where count <= limit {
+                    let total = sum + weight * count
+                    if total > bound { break }
+                    if next[total] != nil { continue }
+                    var updated = selection
+                    updated[plate.id] = count
+                    next[total] = updated
+                    if next.count > 100_000 { return .tooManyCombinations }
+                }
+            }
+            states = next
+        }
+        guard let nearest = states.keys.min(by: {
+            let left = abs($0 - target), right = abs($1 - target)
+            return left == right ? $0 < $1 : left < right
+        }), let selection = states[nearest] else { return .unavailable }
+        return .selection(selection)
+    }
+
+    static func exactSelection(plates: [Plate], selected: [UUID: Int], targetKg: Double, barWeight: Double) -> WeightStepResult {
+        let scale = 1_000_000.0
+        let maxSide = plates.reduce(0.0) { $0 + $1.kilograms * Double(max(0, min($1.availablePairs ?? 1, 20))) }
+        let targetSide = (targetKg - barWeight) / 2
+        guard targetSide.isFinite, targetSide >= -0.00002, targetSide <= maxSide + 0.00002 else { return .unavailable }
+        let target = Int((targetSide * scale).rounded())
+        let tolerance = 20
+        var states: [Int: Candidate] = [0: Candidate(selection: [:], changes: 0)]
+        for plate in plates {
+            let weight = Int((plate.kilograms * scale).rounded())
+            guard weight > 0 else { continue }
+            let limit = max(0, min(plate.availablePairs ?? 1, 20))
+            let previous = max(0, selected[plate.id, default: 0])
+            var next: [Int: Candidate] = [:]
+            for (sum, candidate) in states {
+                for count in 0...limit {
+                    let total = sum + weight * count
+                    if total > target + tolerance { break }
+                    let changes = candidate.changes + abs(count - previous)
+                    if let existing = next[total], existing.changes <= changes { continue }
+                    var selection = candidate.selection
+                    if count > 0 { selection[plate.id] = count }
+                    next[total] = Candidate(selection: selection, changes: changes)
+                    if next.count > 100_000 { return .tooManyCombinations }
+                }
+            }
+            states = next
+        }
+        guard let best = states.filter({ abs($0.key - target) <= tolerance }).min(by: {
+            $0.value.changes == $1.value.changes ? abs($0.key - target) < abs($1.key - target) : $0.value.changes < $1.value.changes
+        }) else { return .unavailable }
+        return .selection(best.value.selection)
     }
 
     static func calculate(plates: [Plate], selected: [UUID: Int], increase: Bool) -> WeightStepResult {
@@ -150,8 +261,19 @@ private enum WeightStepCalculator {
         let current = zip(plates, weights).reduce(0) { sum, item in
             sum + item.1 * max(0, selected[item.0.id, default: 0])
         }
+        return calculate(plates: plates, weights: weights, current: current, selected: selected, increase: increase, tolerance: 0)
+    }
+
+    static func calculate(plates: [Plate], targetKg: Double, barWeight: Double, increase: Bool) -> WeightStepResult {
+        let scale = 1_000_000.0
+        let weights = plates.map { Int(($0.kilograms * scale).rounded()) }
+        let current = Int(((targetKg - barWeight) / 2 * scale).rounded())
+        return calculate(plates: plates, weights: weights, current: current, selected: [:], increase: increase, tolerance: 20)
+    }
+
+    private static func calculate(plates: [Plate], weights: [Int], current: Int, selected: [UUID: Int], increase: Bool, tolerance: Int) -> WeightStepResult {
         let maxPlate = zip(plates, weights).filter { ($0.0.availablePairs ?? 1) > 0 }.map { $0.1 }.max() ?? 0
-        let bound = current + (increase ? maxPlate : 0)
+        let bound = max(0, current + (increase ? maxPlate + tolerance : 0))
         var states: [Int: Candidate] = [0: Candidate(selection: [:], changes: 0)]
         for (plate, weight) in zip(plates, weights) {
             let limit = max(0, min(plate.availablePairs ?? 1, 20))
@@ -171,7 +293,7 @@ private enum WeightStepCalculator {
             }
             states = next
         }
-        let matching = states.keys.filter { increase ? $0 > current : $0 < current }
+        let matching = states.keys.filter { increase ? $0 > current + tolerance : $0 < current - tolerance }
         guard let closest = increase ? matching.min() : matching.max(), let result = states[closest] else {
             return .unavailable
         }

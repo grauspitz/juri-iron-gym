@@ -32,7 +32,7 @@ extension FoldedTrainingView {
                 }
                 HStack(spacing: 0) {
                     roundAction("清空配重", symbol: "trash", color: .red, size: max(44, buttonSize * 0.78)) {
-                        TrainingFeedback.tap(); store.selected.removeAll()
+                        TrainingFeedback.tap(); showClearPlatesConfirmation = true
                     }
                     .frame(maxWidth: .infinity)
                     roundAction("记录这一组", symbol: "checkmark", color: .green, size: buttonSize) {
@@ -55,11 +55,20 @@ extension FoldedTrainingView {
             .foregroundStyle(.white)
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
             .onPreferenceChange(ControlContentHeightKey.self) { controlContentHeight = $0 }
-            .disabled(showCustomActionEditor)
+            .disabled(showCustomActionEditor || showPlanEditor || showRecordForm)
         }
         .onAppear {
             print("{\"training_start_event\":\"portrait_controls_appeared\",\"timestamp_ms\":\(Int(Date().timeIntervalSince1970 * 1000))}")
         }
+        .alert("删除自定义动作？", isPresented: $showDeleteActionConfirmation) {
+            Button("删除", role: .destructive) {
+                if store.canDeleteCustomAction(note) {
+                    store.deleteCustomAction(note)
+                    note = TrainingStore.standardActions[0]
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("仅删除没有训练记录且未加入当前计划的自定义动作。") }
 
     }
 
@@ -132,7 +141,7 @@ extension FoldedTrainingView {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(red: 0.48, green: 0.35, blue: 0.33), lineWidth: 1))
                 .shadow(color: .black.opacity(0.3), radius: 2, y: 2)
             HStack(spacing: 6) {
-                TrainingPlanControls(note: $note, reps: $reps, compact: true)
+                TrainingPlanControls(note: $note, reps: $reps, compact: true, startInScreen: openPlanEditor)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 compactRepsControl
             }.metalPanel()
@@ -166,6 +175,10 @@ extension FoldedTrainingView {
                 ActionProgressView(action: note, compact: true)
                     .foregroundStyle(.white.opacity(0.75))
                     .frame(maxWidth: .infinity, alignment: .trailing)
+                if store.canDeleteCustomAction(note) {
+                    Button("删除动作") { showDeleteActionConfirmation = true }
+                        .buttonStyle(ConsoleHeaderButtonStyle())
+                }
                 WeightStepControls(compact: true)
             }.metalPanel()
             if !usesWeightSheet && sortedPlates.isEmpty {
@@ -248,22 +261,18 @@ extension FoldedTrainingView {
     }
 
     var restMenu: some View {
-        Menu {
+        RestDurationMenu(duration: $duration) {
+            LCDDisplay(value: String(format: "%02d:%02d", duration / 60, duration % 60), unit: "REST")
+                .saturation(shutdownStage >= 1 ? 0.85 : 1)
+                .brightness(shutdownStage >= 1 ? -0.06 : 0)
+                .animation(.easeOut(duration: 0.18), value: shutdownStage >= 1)
+        } extra: {
             if isLandscape && (deadline != nil || pausedSeconds != nil) {
                 Button(pausedSeconds == nil ? "暂停休息" : "继续休息") { TrainingFeedback.tap(); togglePause() }
                 Button("增加 30 秒") { TrainingFeedback.adjust(); addTime() }
                 Button("结束休息") { TrainingFeedback.tap(); deadline = nil; pausedSeconds = nil }
                 Divider()
             }
-            Button("60 秒") { TrainingFeedback.tap(); duration = 60 }
-            Button("90 秒") { TrainingFeedback.tap(); duration = 90 }
-            Button("2 分钟") { TrainingFeedback.tap(); duration = 120 }
-            Button("3 分钟") { TrainingFeedback.tap(); duration = 180 }
-        } label: {
-            LCDDisplay(value: String(format: "%02d:%02d", duration / 60, duration % 60), unit: "REST")
-                .saturation(shutdownStage >= 1 ? 0.85 : 1)
-                .brightness(shutdownStage >= 1 ? -0.06 : 0)
-                .animation(.easeOut(duration: 0.18), value: shutdownStage >= 1)
         }
         .accessibilityLabel("休息时长，\(duration) 秒")
         .accessibilityHint("选择休息时长")
@@ -301,6 +310,8 @@ extension FoldedTrainingView {
                             Text(plate.label).font(.custom("Orbitron-Regular", size: 11))
                                 .lineLimit(1).minimumScaleFactor(0.7)
                             Text("\(store.selected[plate.id, default: 0]) 对").font(.custom("ZCOOLQingKeHuangYou-Regular", size: 12))
+                                .foregroundStyle(store.selected[plate.id, default: 0] > 0 ? Color(red: 0.72, green: 1, blue: 0.15) : .white)
+                                .shadow(color: store.selected[plate.id, default: 0] > 0 ? .green.opacity(0.8) : .clear, radius: 4)
                         }
                         .frame(width: cardWidth, height: 76)
                         .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 8))
