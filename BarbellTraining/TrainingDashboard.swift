@@ -87,7 +87,7 @@ struct TrainingDashboard: View {
 
     private var outerLandscape: some View {
         GeometryReader { geometry in
-            let scale = min(geometry.size.width / 1280, geometry.size.height / 720)
+            let scale = max(geometry.size.width / 1280, geometry.size.height / 720)
             let daySets = store.sets.filter { Calendar.current.isDate($0.date, inSameDayAs: calendarDate) }
             let volume = daySets.reduce(0) { $0 + $1.weight * Double($1.reps) }
             if dynamicTypeSize.isAccessibilitySize {
@@ -468,7 +468,7 @@ struct TrainingDashboard: View {
             }
             }
         }
-        .background(trainingModeUI && !trainingLandscape ? Color(red: 0.025, green: 0.04, blue: 0.05) : .clear)
+        .background(trainingModeUI && !trainingLandscape ? Color(red: 0.07, green: 0.05, blue: 0.08) : .clear)
     }
 
     private func verticalFold(in geometry: GeometryProxy) -> CGRect? {
@@ -688,13 +688,10 @@ private extension View {
 
 private struct TrainingCardStyle: ViewModifier {
     @Environment(\.trainingModeUI) private var trainingModeUI
-    @Environment(\.trainingLandscape) private var trainingLandscape
-
     func body(content: Content) -> some View {
-        let lcd = trainingModeUI && !trainingLandscape
         return content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(lcd ? Color(red: 0.055, green: 0.08, blue: 0.09) : (trainingModeUI ? Color(red: 0.12, green: 0.04, blue: 0.20).opacity(0.90) : TrainingTheme.card), in: RoundedRectangle(cornerRadius: lcd ? 4 : 16))
-            .overlay(RoundedRectangle(cornerRadius: lcd ? 4 : 16).stroke(lcd ? Color(red: 0.36, green: 0.53, blue: 0.48).opacity(0.8) : (trainingModeUI ? Color.purple.opacity(0.65) : .clear), lineWidth: 1))
+            .background(trainingModeUI ? Color(red: 0.12, green: 0.10, blue: 0.14) : TrainingTheme.card, in: RoundedRectangle(cornerRadius: trainingModeUI ? 12 : 16))
+            .overlay(RoundedRectangle(cornerRadius: trainingModeUI ? 12 : 16).stroke(trainingModeUI ? Color.red.opacity(0.65) : .clear, lineWidth: 1))
     }
 }
 

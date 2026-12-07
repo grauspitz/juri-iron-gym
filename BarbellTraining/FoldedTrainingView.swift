@@ -41,6 +41,10 @@ struct FoldedTrainingView: View {
     @State var scenePrepared = false
     @State var hudVisible = false
     @State var controlsVisible = true
+    @State var orientationInitialized = false
+    @State var orientationTransitioning = false
+    @State var orientationControlsVisible = true
+    @State var orientationScanVisible = false
     @State var energyVisible = false
     @State var screenPowered = false
     @State var bootVisible = true
@@ -93,13 +97,6 @@ struct FoldedTrainingView: View {
                 Group {
                 if showFullLayout {
                     fullLayout
-                } else if showWeightCalculator {
-                    GeometryReader { screen in
-                        HandheldWeightSettings(confirmRequest: menuConfirmRequest) { showWeightCalculator = false; pendingWeightSelection = nil }
-                            .environment(\.handheldControls, false)
-                            .frame(width: screen.size.width, height: screen.size.height)
-                            .clipped()
-                    }
                 } else if scenePrepared {
                     display
                 } else {
@@ -112,11 +109,6 @@ struct FoldedTrainingView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: max(0, fold.minY))
                 .clipped()
-                .overlay {
-                    if showCustomActionEditor { customActionEditor }
-                    if showPlanEditor { planEditor }
-                    if showRecordForm { screenRecordForm }
-                }
         .scaleEffect(x: 1, y: reduceMotion || (screenPowered && !isExiting) ? 1 : 0.006, anchor: .center)
         .opacity(reduceMotion || screenPowered ? 1 : 0)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.5).delay(isExiting ? 2.4 : 0), value: screenPowered && !isExiting)
@@ -155,8 +147,10 @@ struct FoldedTrainingView: View {
                 }
                 .overlay { Color.black.opacity(shutdownStage >= 4 ? 0.12 : 0).allowsHitTesting(false) }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.8), value: shutdownStage >= 4)
-                .opacity(controlsVisible ? 1 : 0)
-                .offset(y: controlsVisible ? 0 : 20)
+                .opacity(controlsVisible && orientationControlsVisible ? 1 : 0)
+                .scaleEffect(orientationControlsVisible ? 1 : 0.97, anchor: .bottom)
+                .offset(y: controlsVisible && orientationControlsVisible ? 0 : 20)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: orientationControlsVisible)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: controlsVisible)
                 .frame(maxWidth: .infinity)
                 .frame(height: max(0, height - fold.maxY))
@@ -195,6 +189,35 @@ struct FoldedTrainingView: View {
         Group {
             if isLandscape { landscapeLayout } else { portraitLayout }
         }
+        .overlay {
+            GeometryReader { geometry in
+                ZStack {
+                    if showWeightCalculator || showCustomActionEditor || showPlanEditor || showRecordForm {
+                        Color(red: 0.07, green: 0.05, blue: 0.08)
+                    }
+                    Group {
+                    if showWeightCalculator {
+                        HandheldWeightSettings(confirmRequest: menuConfirmRequest) { showWeightCalculator = false; pendingWeightSelection = nil }
+                            .environment(\.handheldControls, false)
+                    }
+                    if showCustomActionEditor { customActionEditor }
+                    if showPlanEditor { planEditor }
+                    if showRecordForm { screenRecordForm }
+                    }
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+            }
+        }
+        .overlay {
+            Rectangle()
+                .fill(LinearGradient(colors: [.clear, .purple.opacity(0.4), .red.opacity(0.3), .clear], startPoint: .leading, endPoint: .trailing))
+                .frame(height: 2)
+                .opacity(orientationScanVisible ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .environment(\.handheldControls, true)
         .environment(\.trainingModeUI, true)
         .environment(\.trainingLandscape, isLandscape)
@@ -202,7 +225,28 @@ struct FoldedTrainingView: View {
             Button("清空", role: .destructive) { store.selected.removeAll() }
             Button("取消", role: .cancel) {}
         } message: { Text("当前配重将恢复为空杆，库存和训练记录会保留。") }
-        .allowsHitTesting(!isExiting)
+        .allowsHitTesting(!isExiting && !orientationTransitioning)
+        .task(id: isLandscape) {
+            if !orientationInitialized { orientationInitialized = true; return }
+            guard !reduceMotion else {
+                orientationTransitioning = false
+                orientationControlsVisible = true
+                orientationScanVisible = false
+                return
+            }
+            orientationTransitioning = true
+            orientationControlsVisible = false
+            withAnimation(.easeIn(duration: 0.12)) { orientationScanVisible = true }
+            do {
+                try await Task.sleep(nanoseconds: 270_000_000)
+                withAnimation(.easeOut(duration: 0.15)) {
+                    orientationControlsVisible = true
+                    orientationScanVisible = false
+                }
+                try await Task.sleep(nanoseconds: 150_000_000)
+                orientationTransitioning = false
+            } catch { return }
+        }
         .task(id: isExiting) {
             if !isExiting { await startAnimation() }
         }
@@ -340,15 +384,14 @@ struct FoldedTrainingView: View {
     var screenRecordForm: some View {
         GeometryReader { geometry in
             recordForm
-                .frame(width: max(0, geometry.size.width - 16), height: max(0, geometry.size.height - 16))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .frame(width: geometry.size.width, height: geometry.size.height)
                 .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
         }
     }
 
     var planEditor: some View {
         GeometryReader { geometry in
-            TrainingPlanEntryForm(actions: $planDraftActions, defaultReps: planDraftReps, cancel: { showPlanEditor = false }) {
+            TrainingPlanEntryForm(actions: $planDraftActions, defaultReps: planDraftReps, folded: true, cancel: { showPlanEditor = false }) {
                 guard let first = planDraftActions.first else { return }
                 planTarget = first.target
                 note = first.name
@@ -358,8 +401,7 @@ struct FoldedTrainingView: View {
                 showPlanEditor = false
                 TrainingSound.confirm()
             }
-            .frame(width: max(0, geometry.size.width - 16), height: max(0, geometry.size.height - 16))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .frame(width: geometry.size.width, height: geometry.size.height)
             .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
         }
     }

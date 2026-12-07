@@ -43,12 +43,16 @@ struct CyberGymTitle: View {
 }
 
 struct TrainingBackground: View {
+    @Environment(\.trainingModeUI) private var trainingModeUI
+    @Environment(\.handheldControls) private var handheldControls
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                if isFolded(geometry) {
+                if trainingModeUI && !handheldControls {
+                    Color(red: 0.07, green: 0.05, blue: 0.08)
+                } else if isFolded(geometry) {
                     let backgroundName = geometry.size.width > geometry.size.height ? "TrainingBackgroundFoldedLandscape" : "TrainingBackgroundBattle"
                     Image(backgroundName)
                         .resizable()
@@ -125,7 +129,7 @@ struct TrainingBackground: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
-            .overlay(colorScheme == .dark ? Color.black.opacity(0.58) : Color.white.opacity(0.68))
+            .overlay(trainingModeUI && !handheldControls ? Color.clear : (colorScheme == .dark ? Color.black.opacity(0.58) : Color.white.opacity(0.68)))
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
@@ -152,11 +156,11 @@ struct TrainingActionStyle: ButtonStyle {
         if trainingModeUI && !handheldControls {
             configuration.label
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(Color(red: 0.15, green: 0.03, blue: 0.12))
+                .foregroundStyle(Color.white)
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(LinearGradient(colors: [Color(red: 1, green: 0.70, blue: 0.84), Color(red: 0.95, green: 0.34, blue: 0.62)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(red: 0.30, green: 0.03, blue: 0.22), lineWidth: 2))
+                .background(LinearGradient(colors: [Color(red: 0.65, green: 0.27, blue: 0.86), Color(red: 0.37, green: 0.12, blue: 0.52)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.3), lineWidth: 1))
                 .shadow(color: .black.opacity(0.5), radius: 1, y: configuration.isPressed ? 1 : 3)
                 .offset(y: configuration.isPressed ? 2 : 0)
                 .opacity(isEnabled ? 1 : 0.5)

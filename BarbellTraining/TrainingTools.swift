@@ -255,25 +255,25 @@ enum WeightStepCalculator {
         return .selection(best.value.selection)
     }
 
-    static func calculate(plates: [Plate], selected: [UUID: Int], increase: Bool) -> WeightStepResult {
+    static func calculate(plates: [Plate], selected: [UUID: Int], barWeight: Double, increase: Bool) -> WeightStepResult {
         let scale = 1_000_000.0
         let weights = plates.map { Int(($0.kilograms * scale).rounded()) }
         let current = zip(plates, weights).reduce(0) { sum, item in
             sum + item.1 * max(0, selected[item.0.id, default: 0])
         }
-        return calculate(plates: plates, weights: weights, current: current, selected: selected, increase: increase, tolerance: 0)
+        return calculate(plates: plates, weights: weights, current: current, barWeight: barWeight, selected: selected, increase: increase)
     }
 
     static func calculate(plates: [Plate], targetKg: Double, barWeight: Double, increase: Bool) -> WeightStepResult {
         let scale = 1_000_000.0
         let weights = plates.map { Int(($0.kilograms * scale).rounded()) }
         let current = Int(((targetKg - barWeight) / 2 * scale).rounded())
-        return calculate(plates: plates, weights: weights, current: current, selected: [:], increase: increase, tolerance: 20)
+        return calculate(plates: plates, weights: weights, current: current, barWeight: barWeight, selected: [:], increase: increase)
     }
 
-    private static func calculate(plates: [Plate], weights: [Int], current: Int, selected: [UUID: Int], increase: Bool, tolerance: Int) -> WeightStepResult {
+    private static func calculate(plates: [Plate], weights: [Int], current: Int, barWeight: Double, selected: [UUID: Int], increase: Bool) -> WeightStepResult {
         let maxPlate = zip(plates, weights).filter { ($0.0.availablePairs ?? 1) > 0 }.map { $0.1 }.max() ?? 0
-        let bound = max(0, current + (increase ? maxPlate + tolerance : 0))
+        let bound = max(0, current + (increase ? maxPlate + 5_000 : 0))
         var states: [Int: Candidate] = [0: Candidate(selection: [:], changes: 0)]
         for (plate, weight) in zip(plates, weights) {
             let limit = max(0, min(plate.availablePairs ?? 1, 20))
@@ -293,7 +293,11 @@ enum WeightStepCalculator {
             }
             states = next
         }
-        let matching = states.keys.filter { increase ? $0 > current + tolerance : $0 < current - tolerance }
+        func displayedWeight(_ side: Int) -> Int {
+            Int(((barWeight + Double(side) * 2 / 1_000_000) * 100).rounded())
+        }
+        let displayedCurrent = displayedWeight(current)
+        let matching = states.keys.filter { increase ? displayedWeight($0) > displayedCurrent : displayedWeight($0) < displayedCurrent }
         guard let closest = increase ? matching.min() : matching.max(), let result = states[closest] else {
             return .unavailable
         }
@@ -337,7 +341,7 @@ struct WeightStepControls: View {
     }
 
     private func adjust(increase: Bool) {
-        switch WeightStepCalculator.calculate(plates: store.plates, selected: store.selected, increase: increase) {
+        switch WeightStepCalculator.calculate(plates: store.plates, selected: store.selected, barWeight: store.barWeight, increase: increase) {
         case .selection(let selection):
             TrainingSound.adjust()
             store.selected = selection
@@ -355,20 +359,14 @@ struct HandheldWeightSettings: View {
     var confirmRequest: Int = 0
     var onClose: () -> Void
     @EnvironmentObject private var store: TrainingStore
-    @Environment(\.trainingLandscape) private var trainingLandscape
-    @Environment(\.dismiss) private var dismiss
     @State private var mode = 0
     @State private var manualSelection: [UUID: Int] = [:]
     @State private var automaticSelection: [UUID: Int]?
     @State private var confirmMessage: String?
 
-    private var screenPanel: Color {
-        trainingLandscape ? Color(red: 0.20, green: 0.09, blue: 0.29) : Color(red: 0.08, green: 0.12, blue: 0.12)
-    }
-
-    private var screenBackground: Color {
-        trainingLandscape ? Color(red: 0.10, green: 0.03, blue: 0.17) : Color(red: 0.025, green: 0.04, blue: 0.05)
-    }
+    private let screenPanel = Color(red: 0.12, green: 0.10, blue: 0.14)
+    private let screenBackground = Color(red: 0.07, green: 0.05, blue: 0.08)
+    private let accent = Color(red: 0.65, green: 0.27, blue: 0.86)
 
     private var selected: [UUID: Int]? {
         mode == 0 ? automaticSelection : manualSelection
@@ -382,32 +380,33 @@ struct HandheldWeightSettings: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button("取消", action: onClose)
-                Spacer()
-                Text("配重设置").font(.system(size: 15, weight: .bold, design: .monospaced)).tracking(1)
-                Spacer()
-                if !trainingLandscape {
-                    Button("确认") { applySelection() }
-                        .buttonStyle(TrainingModalButtonStyle(confirm: true))
+            ZStack {
+                HStack(spacing: 6) {
+                    Text("///").foregroundColor(.red)
+                    Text("配重设置").foregroundColor(.white)
+                    Text("///").foregroundColor(.red)
+                }.font(.system(size: 19, weight: .heavy))
+                HStack {
+                    Button("取消", action: onClose)
+                        .frame(minWidth: 60, minHeight: 44).contentShape(Rectangle())
+                    Spacer()
+                    Color.clear.frame(width: 60, height: 44).allowsHitTesting(false)
                 }
             }
-            .buttonStyle(TrainingModalButtonStyle())
-            .padding(.horizontal, 8)
-            .background(screenBackground)
-            .layoutPriority(1)
+            .padding(.horizontal, 12)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.red.opacity(0.6)).frame(height: 1) }
+
+            Picker("配重方式", selection: $mode) {
+                Text("自动计算").tag(0)
+                Text("手动选片").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 14).padding(.top, 8)
+
             List {
-                Section {
-                    Picker("配重方式", selection: $mode) {
-                        Text("自动计算").tag(0)
-                        Text("手动选片").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .listRowBackground(screenPanel.opacity(0.96))
                 if mode == 0 {
                     WeightCalculatorSection(pendingSelection: $automaticSelection)
-                        .listRowBackground(screenPanel.opacity(0.96))
+                        .listRowBackground(screenPanel)
                 } else {
                     Section {
                         if store.plates.isEmpty {
@@ -432,21 +431,33 @@ struct HandheldWeightSettings: View {
                     } footer: {
                         Text("可选数量以已配置的杠铃片库存为准。")
                     }
-                    .listRowBackground(screenPanel.opacity(0.96))
+                    .listRowBackground(screenPanel)
                 }
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+
             if let confirmMessage = confirmMessage {
-                Text(confirmMessage).font(.caption).foregroundStyle(.orange).padding(6)
+                Text(confirmMessage).font(.caption).foregroundStyle(.orange).padding(.horizontal, 12)
             }
             if selected != nil {
                 Text("总重量 \(selectedTotal.formattedWeight) kg")
                     .font(.subheadline.weight(.semibold))
-                    .padding(6)
+                    .foregroundColor(Color(red: 0.72, green: 1, blue: 0))
+                    .padding(.vertical, 4)
             }
+            Button(action: applySelection) {
+                Text("确认配重").font(.system(size: 18, weight: .heavy))
+                    .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                    .background(LinearGradient(colors: [accent, accent.opacity(0.55)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.35)))
+            }
+            .padding(.horizontal, 14).padding(.bottom, 10)
         }
+        .foregroundColor(.white).buttonStyle(.plain).tint(accent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(screenBackground)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.8), lineWidth: 1.5).padding(3).allowsHitTesting(false))
         .environment(\.colorScheme, .dark)
         .onAppear { manualSelection = store.selected }
         .onChange(of: confirmRequest) { _ in applySelection() }

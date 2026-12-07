@@ -21,13 +21,13 @@ struct FoldedTrainingHUD: View {
         GeometryReader { geometry in
             let size = geometry.size
             let panelWidth = min(max(size.width * 0.20, 100), 170)
-            let buttonHeight = min(max(size.height * 0.075, 23), 29)
+            let buttonHeight = min(max(size.height * 0.085, 26), 34)
             let topCenterY = max(buttonHeight, 44) / 2 + 8
             let modesWidth = min(size.width * 0.37, max(0, size.width / 2 - 52))
             ZStack(alignment: .topLeading) {
-                modeButtons(height: buttonHeight)
-                    .frame(width: modesWidth, height: min(size.height * 0.45, CGFloat((modes.count + 4) / 5) * (buttonHeight + 3)), alignment: .topLeading)
-                    .offset(x: 8, y: topCenterY - buttonHeight / 2)
+                modeButtons(height: buttonHeight, width: modesWidth)
+                    .frame(width: modesWidth, height: min(size.height * 0.45, CGFloat((modes.count + 4) / 5) * (buttonHeight + 2) + 14), alignment: .topLeading)
+                    .offset(x: 8, y: topCenterY - (buttonHeight + 16) / 2)
                     .zIndex(1)
 
                 fightHUD(width: size.width)
@@ -51,40 +51,55 @@ struct FoldedTrainingHUD: View {
         } message: { Text("仅删除没有训练记录且未加入当前计划的自定义动作。") }
     }
 
-    @ViewBuilder private func modeButtons(height: CGFloat) -> some View {
-        modeButtonRow(height: height)
+    @ViewBuilder private func modeButtons(height: CGFloat, width: CGFloat) -> some View {
+        modeButtonRow(height: height, width: width)
     }
 
-    private func modeButtonRow(height: CGFloat) -> some View {
+    private func modeButtonRow(height: CGFloat, width: CGFloat) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 5), spacing: 3) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 5), spacing: 2) {
                 ForEach(modes, id: \.self) { mode in
-                    modeButton(mode, height: height, roundedLeading: mode == modes.first, slanted: true)
+                    modeButton(mode, height: height)
                 }
             }
+            .padding(.horizontal, width * 0.085).padding(.vertical, 8)
+        }
+        .background {
+            GeometryReader { geometry in
+                Image("ActionBarMetal")
+                    .resizable()
+                    .frame(width: geometry.size.width, height: geometry.size.height * 2.35)
+                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+            }
+            .clipped().allowsHitTesting(false)
         }
     }
 
-    private func modeButton(_ name: String, height: CGFloat, roundedLeading: Bool, slanted: Bool) -> some View {
+    private func modeButton(_ name: String, height: CGFloat) -> some View {
         let selected = TrainingStore.actionKey(note) == TrainingStore.actionKey(name)
-        let shape = ModeButtonShape(roundedLeading: roundedLeading, slanted: slanted && !handheldControls)
         return Button { TrainingFeedback.tap(); note = name } label: {
             HStack {
                 Spacer(minLength: 0)
-                Text(name).font(.custom("ZCOOLQingKeHuangYou-Regular", size: max(13, height * 0.53)))
+                Text(name).font(.custom("ZCOOLQingKeHuangYou-Regular", size: max(13, height * 0.60)).weight(.bold))
                     .lineLimit(1).minimumScaleFactor(0.5)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 4)
+            .foregroundStyle(selected ? Color.black : Color.white)
+            .padding(.horizontal, 3)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .modifier(ModeGlassStyle(shape: shape, selected: selected, handheld: handheldControls))
-            .overlay(shape.stroke(selected ? neon : Color(red: 0.72, green: 0.28, blue: 0.88), lineWidth: selected ? 1.5 : 1))
-            .shadow(color: selected ? neon.opacity(0.6) : Color.purple.opacity(0.35), radius: selected ? 5 : 2)
-            .contentShape(shape)
+            .background {
+                GeometryReader { geometry in
+                    Image(selected ? "ActionTabSelected" : "ActionTabNormal")
+                        .resizable()
+                        .frame(width: geometry.size.width * (selected ? 1.4 : 1.85), height: geometry.size.height * (selected ? 1.8 : 2.65))
+                        .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                }
+                .clipped().allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModePressStyle())
         .contextMenu {
             if store.canDeleteCustomAction(name) {
                 Button("删除动作", role: .destructive) { actionToDelete = name }
@@ -174,47 +189,12 @@ struct FoldedTrainingHUD: View {
     }
 }
 
-private struct ModeGlassStyle: ViewModifier {
-    let shape: ModeButtonShape
-    let selected: Bool
-    let handheld: Bool
-
-    func body(content: Content) -> some View {
-        content.background(
-            LinearGradient(
-                colors: handheld
-                    ? (selected ? [Color(red: 0.54, green: 0.85, blue: 0.18), Color(red: 0.25, green: 0.50, blue: 0.08)] : [Color(white: 0.55), Color(white: 0.24)])
-                    : selected ? [Color(red: 0.20, green: 0.34, blue: 0.12), Color(red: 0.06, green: 0.12, blue: 0.07)]
-                    : [Color(red: 0.24, green: 0.13, blue: 0.29), Color(red: 0.08, green: 0.05, blue: 0.12)],
-                startPoint: .top, endPoint: .bottom
-            ), in: shape
-        )
-    }
-}
-
-private struct ModeButtonShape: Shape {
-    let roundedLeading: Bool
-    let slanted: Bool
-
-    func path(in rect: CGRect) -> Path {
-        if !slanted {
-            guard roundedLeading else { return Path(rect) }
-            return Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topLeft, .bottomLeft],
-                                     cornerRadii: CGSize(width: 14, height: 14)).cgPath)
-        }
-        let slant = min(rect.height * 0.28, rect.width * 0.16)
-        var path = Path()
-        path.move(to: CGPoint(x: slant + (roundedLeading ? 6 : 0), y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - slant, y: rect.maxY))
-        path.addLine(to: CGPoint(x: roundedLeading ? 6 : 0, y: rect.maxY))
-        if roundedLeading {
-            path.addQuadCurve(to: CGPoint(x: 1, y: rect.maxY - 6), control: CGPoint(x: 0, y: rect.maxY))
-            path.addLine(to: CGPoint(x: slant, y: rect.minY + 6))
-            path.addQuadCurve(to: CGPoint(x: slant + 6, y: rect.minY), control: CGPoint(x: slant + 1, y: rect.minY))
-        }
-        path.closeSubpath()
-        return path
+private struct ModePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .brightness(configuration.isPressed ? 0.12 : 0)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

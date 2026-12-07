@@ -268,3 +268,162 @@ struct RealisticPlateView: View {
 }
 
 
+
+// 训练模式中的记录面板，使用独立布局以适应折叠屏幕。
+struct FoldedRecordForm: View {
+    @EnvironmentObject private var store: TrainingStore
+    @Binding var action: String
+    @Binding var reps: Int
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    private let red = Color(red: 0.95, green: 0.10, blue: 0.19)
+    private let purple = Color(red: 0.65, green: 0.27, blue: 0.86)
+    private var actions: [String] {
+        Array(NSOrderedSet(array: (store.activePlan?.actions?.map { $0.name } ?? []) + TrainingStore.standardActions + store.customActions)) as? [String] ?? []
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 10) {
+                    header
+                    actionRow
+                    weightRow
+                    repsRow
+                    recordButton
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 12)
+                .frame(minHeight: geometry.size.height, alignment: .top)
+            }
+            .background(Color(red: 0.07, green: 0.05, blue: 0.08))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(red.opacity(0.8), lineWidth: 1.5).padding(3).allowsHitTesting(false))
+        }
+        .foregroundColor(.white)
+    }
+
+    private var header: some View {
+        ZStack {
+            HStack(spacing: 6) {
+                Text("///").foregroundColor(red)
+                Text("记录训练").foregroundColor(.white)
+                Text("///").foregroundColor(red)
+            }
+            .font(.system(size: 20, weight: .heavy))
+            HStack {
+                Spacer()
+                Button(action: cancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 18, weight: .bold))
+                        .frame(width: 48, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("取消")
+            }
+        }
+        .frame(minHeight: 44)
+        .overlay(alignment: .bottom) { Rectangle().fill(red.opacity(0.65)).frame(height: 1) }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 8) {
+            sectionLabel("动作")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(actions, id: \.self) { name in
+                        Button {
+                            action = name
+                            if let plannedReps = store.plannedAction(for: name)?.reps { reps = plannedReps }
+                        } label: {
+                            Text(name).font(.system(size: 14, weight: .bold))
+                                .lineLimit(1).padding(.horizontal, 14).frame(minHeight: 40)
+                                .background(action == name ? purple : Color.white.opacity(0.10), in: Capsule())
+                                .overlay(Capsule().stroke(action == name ? Color.purple.opacity(0.9) : Color.white.opacity(0.25)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    TextField("自定义动作", text: $action)
+                        .font(.system(size: 14)).foregroundColor(.white)
+                        .padding(.horizontal, 10).frame(width: 100, height: 40)
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                }
+            }
+        }
+    }
+
+    private var weightRow: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
+                sectionLabel("训练参考")
+                if let weight = store.plannedAction(for: action)?.weightKg {
+                    Text("计划 \(weight.formattedWeight) kg").font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                } else {
+                    Text("暂无计划重量").font(.system(size: 12)).foregroundColor(.white.opacity(0.65))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("本组重量").font(.system(size: 12, weight: .bold)).foregroundColor(.white)
+                HStack(spacing: 5) {
+                    Image(systemName: "dumbbell.fill").foregroundColor(red)
+                    Text(store.total.formattedWeight).font(.system(size: 24, weight: .heavy, design: .rounded)).lineLimit(1).minimumScaleFactor(0.5)
+                    Text("kg").font(.system(size: 12, weight: .bold))
+                }.foregroundColor(Color(red: 0.72, green: 1, blue: 0))
+            }
+            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+            .background(red.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(red.opacity(0.8)))
+        }
+        .padding(8)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var repsRow: some View {
+        HStack(spacing: 8) {
+            sectionLabel("次数")
+            HStack(spacing: 0) {
+                adjustmentButton("minus", disabled: reps <= 1) { reps -= 1 }
+                Spacer(minLength: 4)
+                Text("\(reps) 次").font(.system(size: 24, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.6)
+                Spacer(minLength: 4)
+                adjustmentButton("plus", disabled: reps >= 999) { reps += 1 }
+            }
+            .padding(3)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(purple))
+        }
+    }
+
+    private func adjustmentButton(_ symbol: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .bold))
+                .frame(width: 54, height: 44).contentShape(Rectangle())
+                .background(purple.opacity(0.3), in: RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.4 : 1)
+        .accessibilityLabel(symbol == "plus" ? "增加次数" : "减少次数")
+    }
+
+    private var recordButton: some View {
+        Button(action: confirm) {
+            Label("记录这一组", systemImage: "checkmark.circle")
+                .font(.system(size: 18, weight: .heavy))
+                .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                .background(LinearGradient(colors: [purple, purple.opacity(0.55)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.4)))
+        }
+        .buttonStyle(.plain)
+        .disabled(action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .opacity(action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1)
+    }
+
+    private func sectionLabel(_ title: String) -> some View {
+        HStack(spacing: 5) {
+            Rectangle().fill(red).frame(width: 4, height: 17)
+            Text(title).font(.system(size: 14, weight: .bold)).fixedSize()
+        }
+    }
+}

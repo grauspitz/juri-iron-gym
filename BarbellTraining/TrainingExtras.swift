@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 struct TrainingPlanControls: View {
+    @Environment(\.trainingModeUI) private var trainingModeUI
     @EnvironmentObject private var store: TrainingStore
     @AppStorage("trainingPlanTarget") private var target = 10
     @State private var confirmingEnd = false
@@ -69,7 +70,23 @@ struct TrainingPlanControls: View {
                     .buttonStyle(TrainingActionStyle(kind: prominentStart ? .primary : .secondary))
             }
         }
-        .sheet(isPresented: $showStart) {
+        .sheet(isPresented: Binding(get: { showStart && !trainingModeUI }, set: { showStart = $0 })) {
+            planEditorForm.presentationDetents(compact ? [.fraction(0.5)] : [.large])
+        }
+        .fullScreenCover(isPresented: Binding(get: { showStart && trainingModeUI }, set: { showStart = $0 })) {
+            planEditorForm
+        }
+        .onChange(of: target) { _ in TrainingSound.adjust() }
+        .alert("结束本次训练？", isPresented: $confirmingEnd) {
+            Button("结束训练", role: .destructive) { TrainingSound.confirm(); if compact { TrainingFeedback.confirmHaptic() }; store.finishTraining() }
+            Button("继续训练", role: .cancel) {}
+        } message: { Text("已记录的训练数据会保留。") }
+        .alert("清空当前计划？", isPresented: $confirmingClear) {
+            Button("清空计划", role: .destructive) { store.finishTraining() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("当前训练将结束，已记录的训练数据和历史计划会保留。") }
+    }
+    private var planEditorForm: some View {
             TrainingPlanEntryForm(actions: $draftActions, defaultReps: draftReps, editing: editingPlan) {
                 guard let first = draftActions.first else { return }
                 target = first.target
@@ -86,17 +103,6 @@ struct TrainingPlanControls: View {
                 showStart = false
                 TrainingSound.confirm()
             }
-            .presentationDetents(compact ? [.fraction(0.5)] : [.large])
-        }
-        .onChange(of: target) { _ in TrainingSound.adjust() }
-        .alert("结束本次训练？", isPresented: $confirmingEnd) {
-            Button("结束训练", role: .destructive) { TrainingSound.confirm(); if compact { TrainingFeedback.confirmHaptic() }; store.finishTraining() }
-            Button("继续训练", role: .cancel) {}
-        } message: { Text("已记录的训练数据会保留。") }
-        .alert("清空当前计划？", isPresented: $confirmingClear) {
-            Button("清空计划", role: .destructive) { store.finishTraining() }
-            Button("取消", role: .cancel) {}
-        } message: { Text("当前训练将结束，已记录的训练数据和历史计划会保留。") }
     }
     private func planActionSummary(_ action: TrainingPlanAction) -> String {
         let weight = action.weightKg.map { " · 目标 \($0.formattedWeight) kg" } ?? ""
@@ -140,19 +146,20 @@ struct TrainingModalLayout<Content: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 Button("取消", action: cancel)
-                    .buttonStyle(TrainingModalButtonStyle())
+                    .buttonStyle(TrainingModalHeaderButtonStyle())
                     .fixedSize()
                 Spacer(minLength: 0)
                 Text(title).font(.headline).foregroundStyle(.black)
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
                 Button(confirmTitle, action: confirm)
-                    .buttonStyle(TrainingModalButtonStyle(confirm: true))
+                    .buttonStyle(TrainingModalHeaderButtonStyle(confirm: true))
                     .disabled(confirmDisabled)
                     .fixedSize()
             }
-            .padding(8)
-            .frame(minHeight: 52)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 60)
             .layoutPriority(1)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -162,11 +169,34 @@ struct TrainingModalLayout<Content: View>: View {
     }
 }
 
+struct TrainingModalHeaderButtonStyle: ButtonStyle {
+    var confirm = false
+    @Environment(\.trainingModeUI) private var trainingModeUI
+    @Environment(\.isEnabled) private var isEnabled
+
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if trainingModeUI {
+            TrainingModalButtonStyle(confirm: confirm).makeBody(configuration: configuration)
+        } else {
+            configuration.label
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(confirm ? .white : .primary)
+                .padding(.horizontal, 15)
+                .frame(minWidth: 64, minHeight: 44)
+                .background(confirm ? TrainingTheme.accent : Color.white, in: Capsule())
+                .overlay(Capsule().stroke(Color.black.opacity(confirm ? 0 : 0.06), lineWidth: 1))
+                .shadow(color: .black.opacity(isEnabled ? 0.07 : 0), radius: 4, y: 2)
+                .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+        }
+    }
+}
+
 struct TrainingPlanEntryForm: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: TrainingStore
     @Binding var actions: [TrainingPlanAction]
     let defaultReps: Int
+    var folded = false
     var cancel: (() -> Void)? = nil
     var editing = false
     let confirm: () -> Void
@@ -176,6 +206,10 @@ struct TrainingPlanEntryForm: View {
     @State private var weightMessage: String?
     @State private var actionToRemove: UUID?
     @State private var historyToUse: TrainingPlan?
+    @State private var expandedAction: UUID?
+    @State private var collapsedActions: Set<UUID> = []
+    @State private var selectedHistoryTitle: String?
+    @State private var listEditMode: EditMode = .active
 
     private var valid: Bool {
         let names = actions.map { TrainingStore.actionKey($0.name) }
@@ -190,107 +224,9 @@ struct TrainingPlanEntryForm: View {
     }
 
     var body: some View {
-        TrainingModalLayout(title: editing ? "编辑计划" : "开始训练", confirmTitle: editing ? "保存" : "开始训练", confirmDisabled: !valid,
-                            cancel: { if let cancel = cancel { cancel() } else { dismiss() } }, confirm: confirm) {
-            Form {
-                if !editing && !store.planHistory.isEmpty {
-                    Section("历史计划") {
-                        DisclosureGroup("选择历史计划复用") {
-                            ForEach(store.planHistory, id: \.id) { plan in
-                                Button(historyTitle(plan)) { historyToUse = plan }
-                            }
-                        }
-                        Text("选择后可继续调整，确认开始时创建新计划。")
-                            .font(.footnote).foregroundColor(.secondary)
-                    }
-                }
-                ForEach($actions) { $item in
-                    Section {
-                        TextField("选择或输入动作", text: Binding(
-                            get: { item.name },
-                            set: { name in
-                                item.name = name
-                                if !editing { applyRecordedWeight(for: item.id, name: name) }
-                            }
-                        )).foregroundColor(.black)
-                            .disabled(editing && store.completedCount(for: item) > 0)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack {
-                                ForEach(TrainingStore.standardActions + store.customActions, id: \.self) { name in
-                                    Button(name) {
-                                        item.name = name
-                                        if !editing { applyRecordedWeight(for: item.id, name: name) }
-                                    }
-                                        .buttonStyle(TrainingTagStyle(selected: item.name == name))
-                                        .disabled(editing && store.completedCount(for: item) > 0)
-                                }
-                            }
-                        }
-                        Stepper("目标组数：\(item.target) 组", value: $item.target, in: 1...999)
-                            .foregroundColor(.black)
-                        Picker("组别", selection: Binding(
-                            get: { item.groupType ?? .working },
-                            set: { item.groupType = $0 }
-                        )) {
-                            ForEach(TrainingGroupType.allCases) { type in
-                                Text(type.rawValue).tag(type)
-                            }
-                        }.pickerStyle(.segmented)
-                        Stepper("每组次数：\(item.reps ?? defaultReps) 次", value: Binding(
-                            get: { item.reps ?? defaultReps },
-                            set: { item.reps = $0 }
-                        ), in: 1...999).foregroundColor(.black)
-                        Stepper {
-                            HStack(spacing: 2) {
-                                Text("目标重量：")
-                                TextField("重量", text: Binding(
-                                    get: { weightInputs[item.id] ?? (item.weightKg ?? store.total).formattedWeight },
-                                    set: { weightInputs[item.id] = $0 }
-                                ))
-                                .keyboardType(.decimalPad)
-                                .focused($focusedWeight, equals: item.id)
-                                .frame(minWidth: 55, maxWidth: 85)
-                                .accessibilityLabel("目标重量，千克")
-                                Text("kg")
-                            }
-                        } onIncrement: {
-                            adjustWeight(for: item.id, increase: true)
-                        } onDecrement: {
-                            adjustWeight(for: item.id, increase: false)
-                        }.foregroundColor(.black)
-                        Button("库存矫正") { correctWeight(for: item.id) }
-                        if let input = weightInputs[item.id], input != (item.weightKg ?? store.total).formattedWeight {
-                            Text("输入后请点击库存矫正，再保存计划。")
-                                .font(.footnote).foregroundColor(.secondary)
-                        }
-                        if actions.count > 1 {
-                            Button("移除此动作", role: .destructive) { actionToRemove = item.id }
-                                .disabled(editing && store.completedCount(for: item) > 0)
-                        }
-                    } header: {
-                        Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
-                            .foregroundColor(.black.opacity(0.7))
-                    }
-                }
-                Button {
-                    let action = TrainingPlanAction(name: "", target: 1, reps: defaultReps, weightKg: store.total, groupType: .working)
-                    selections[action.id] = store.selected
-                    actions.append(action)
-                } label: {
-                    Text("添加动作").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }
-                    .disabled(actions.count >= 20)
-                if !valid {
-                    Text(hasUncorrectedWeight ? "输入重量后，请点击库存矫正。" : "请填写每个动作。")
-                        .foregroundColor(.secondary)
-                }
-                if editing {
-                    Text("已记录的动作不能改名或移除，以保留进度；修改目标组数会改变完成进度。")
-                        .font(.footnote).foregroundColor(.secondary)
-                }
-            }
-            .buttonStyle(TrainingModalButtonStyle())
-            .tint(TrainingTheme.accent)
+        Group {
+            if folded { foldedBody } else { normalBody }
+        }
             .onAppear {
                 for index in actions.indices where actions[index].weightKg == nil {
                     actions[index].weightKg = store.total
@@ -312,6 +248,7 @@ struct TrainingPlanEntryForm: View {
                         actions.removeAll { $0.id == id }
                         selections.removeValue(forKey: id)
                         weightInputs.removeValue(forKey: id)
+                        collapsedActions.remove(id)
                     }
                     actionToRemove = nil
                 }
@@ -320,6 +257,7 @@ struct TrainingPlanEntryForm: View {
             .alert("使用历史计划？", isPresented: Binding(get: { historyToUse != nil }, set: { if !$0 { historyToUse = nil } })) {
                 Button("替换当前内容") {
                     if let plan = historyToUse {
+                        selectedHistoryTitle = historyTitle(plan)
                         actions = (plan.actions ?? []).map { action in
                             var copy = action
                             copy.id = UUID()
@@ -328,11 +266,337 @@ struct TrainingPlanEntryForm: View {
                         }
                         selections.removeAll()
                         weightInputs.removeAll()
+                        expandedAction = actions.first?.id
+                        collapsedActions.removeAll()
                     }
                     historyToUse = nil
                 }
                 Button("取消", role: .cancel) { historyToUse = nil }
             } message: { Text("当前正在编辑的计划内容将被历史计划替换。") }
+    }
+
+    private var normalBody: some View {
+        TrainingModalLayout(title: editing ? "编辑计划" : "开始训练", confirmTitle: editing ? "保存" : "开始训练", confirmDisabled: !valid,
+                            cancel: { if let cancel = cancel { cancel() } else { dismiss() } }, confirm: confirm) {
+            Form {
+                if !editing && !store.planHistory.isEmpty {
+                    Section("历史计划") {
+                        DisclosureGroup("选择历史计划复用") {
+                            ForEach(store.planHistory, id: \.id) { plan in
+                                Button(historyTitle(plan)) { historyToUse = plan }
+                            }
+                        }
+                        Text("选择后可继续调整，确认开始时创建新计划。")
+                            .font(.footnote).foregroundColor(.secondary)
+                    }
+                }
+                ForEach($actions) { $item in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                        if collapsedActions.contains(item.id) {
+                            Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
+                                .foregroundColor(.black.opacity(0.7))
+                        } else {
+                            Button {
+                                collapsedActions.insert(item.id)
+                            } label: {
+                                HStack {
+                                    Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
+                                    Spacer()
+                                    Image(systemName: "chevron.up")
+                                }
+                                .foregroundColor(.black.opacity(0.7))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)，收起")
+                        }
+                        }
+                        if !collapsedActions.contains(item.id) {
+                            TextField("选择或输入动作", text: Binding(
+                                get: { item.name },
+                                set: { name in
+                                    item.name = name
+                                    if !editing { applyRecordedWeight(for: item.id, name: name) }
+                                }
+                            )).foregroundColor(.black)
+                                .disabled(editing && store.completedCount(for: item) > 0)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack {
+                                    ForEach(TrainingStore.standardActions + store.customActions, id: \.self) { name in
+                                        Button(name) {
+                                            item.name = name
+                                            if !editing { applyRecordedWeight(for: item.id, name: name) }
+                                        }
+                                            .buttonStyle(TrainingTagStyle(selected: item.name == name))
+                                            .disabled(editing && store.completedCount(for: item) > 0)
+                                    }
+                                }
+                            }
+                            Stepper("目标组数：\(item.target) 组", value: $item.target, in: 1...999)
+                                .foregroundColor(.black)
+                            Picker("组别", selection: Binding(
+                                get: { item.groupType ?? .working },
+                                set: { item.groupType = $0 }
+                            )) {
+                                ForEach(TrainingGroupType.allCases) { type in
+                                    Text(type.rawValue).tag(type)
+                                }
+                            }.pickerStyle(.segmented)
+                            Stepper("每组次数：\(item.reps ?? defaultReps) 次", value: Binding(
+                                get: { item.reps ?? defaultReps },
+                                set: { item.reps = $0 }
+                            ), in: 1...999).foregroundColor(.black)
+                            Stepper {
+                                HStack(spacing: 2) {
+                                    Text("目标重量：")
+                                    TextField("重量", text: Binding(
+                                        get: { weightInputs[item.id] ?? (item.weightKg ?? store.total).formattedWeight },
+                                        set: { weightInputs[item.id] = $0 }
+                                    ))
+                                    .keyboardType(.decimalPad)
+                                    .focused($focusedWeight, equals: item.id)
+                                    .frame(minWidth: 55, maxWidth: 85)
+                                    .accessibilityLabel("目标重量，千克")
+                                    Text("kg")
+                                }
+                            } onIncrement: {
+                                adjustWeight(for: item.id, increase: true)
+                            } onDecrement: {
+                                adjustWeight(for: item.id, increase: false)
+                            }.foregroundColor(.black)
+                            Button("库存矫正") { correctWeight(for: item.id) }
+                            if let input = weightInputs[item.id], input != (item.weightKg ?? store.total).formattedWeight {
+                                Text("输入后请点击库存矫正，再保存计划。")
+                                    .font(.footnote).foregroundColor(.secondary)
+                            }
+                        } else {
+                            Button {
+                                collapsedActions.remove(item.id)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(item.name.isEmpty ? "未填写动作" : item.name)
+                                            .foregroundColor(.primary)
+                                        Text("\((item.groupType ?? .working).rawValue) · \(item.target) 组 × \(item.reps ?? defaultReps) 次 · \((item.weightKg ?? store.total).formattedWeight) kg")
+                                            .font(.footnote)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.down")
+                                        .foregroundColor(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)，展开")
+                        }
+                    }
+                    .moveDisabled(!collapsedActions.contains(item.id) || actions.count < 2)
+                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                        if actions.count > 1 && !(editing && store.completedCount(for: item) > 0) {
+                            Button(role: .destructive) { actionToRemove = item.id } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+                .onMove { actions.move(fromOffsets: $0, toOffset: $1) }
+                Button {
+                    let action = TrainingPlanAction(name: "", target: 1, reps: defaultReps, weightKg: store.total, groupType: .working)
+                    selections[action.id] = store.selected
+                    actions.append(action)
+                } label: {
+                    Text("添加动作").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                    .disabled(actions.count >= 20)
+                if !valid {
+                    Text(hasUncorrectedWeight ? "输入重量后，请点击库存矫正。" : "请填写每个动作。")
+                        .foregroundColor(.secondary)
+                }
+                if editing {
+                    Text("已记录的动作不能改名或移除，以保留进度；修改目标组数会改变完成进度。")
+                        .font(.footnote).foregroundColor(.secondary)
+                }
+            }
+            .buttonStyle(TrainingModalButtonStyle())
+            .tint(TrainingTheme.accent)
+            .environment(\.editMode, .constant(.active))
+
+        }
+    }
+
+    private var foldedBody: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("取消") { if let cancel = cancel { cancel() } else { dismiss() } }
+                    .frame(minWidth: 60, minHeight: 44).contentShape(Rectangle())
+                Spacer()
+                Text("制定训练计划").font(.system(size: 19, weight: .heavy))
+                Spacer()
+                Color.clear.frame(width: 60, height: 44).allowsHitTesting(false)
+            }.padding(.horizontal, 12)
+            List {
+                    if !store.planHistory.isEmpty {
+                        Menu {
+                            ForEach(store.planHistory, id: \.id) { plan in
+                                Button(historyTitle(plan)) { historyToUse = plan }
+                            }
+                        } label: {
+                            HStack {
+                                Label("复用历史计划", systemImage: "clock.arrow.circlepath")
+                                Spacer()
+                                Text(selectedHistoryTitle ?? "选择计划").lineLimit(1).foregroundColor(.white.opacity(0.7))
+                                Image(systemName: "chevron.right")
+                            }.font(.system(size: 14, weight: .semibold)).padding(10).frame(minHeight: 44)
+                                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.red.opacity(0.7)))
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    }
+                    ForEach($actions) { $item in
+                        VStack(alignment: .leading, spacing: 7) {
+                            foldedActionHeader(item)
+                            if expandedAction == item.id {
+                                TextField("选择或输入动作", text: Binding(get: { item.name }, set: { name in
+                                    item.name = name
+                                    if !editing { applyRecordedWeight(for: item.id, name: name) }
+                                })).textFieldStyle(.roundedBorder).foregroundColor(.black)
+                                    .environment(\.colorScheme, .light)
+                                    .disabled(editing && store.completedCount(for: item) > 0)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach(TrainingStore.standardActions + store.customActions, id: \.self) { name in
+                                            Button(name) {
+                                                item.name = name
+                                                if !editing { applyRecordedWeight(for: item.id, name: name) }
+                                            }
+                                            .padding(.horizontal, 12).frame(minHeight: 40)
+                                            .background(item.name == name ? Color.purple : Color.white.opacity(0.12), in: Capsule())
+                                            .disabled(editing && store.completedCount(for: item) > 0)
+                                        }
+                                    }
+                                }
+                                Picker("组别", selection: Binding(get: { item.groupType ?? .working }, set: { item.groupType = $0 })) {
+                                    ForEach(TrainingGroupType.allCases) { type in Text(type.rawValue).tag(type) }
+                                }.pickerStyle(.segmented)
+                                numberRow("组数", value: $item.target, unit: "组")
+                                numberRow("每组次数", value: Binding(get: { item.reps ?? defaultReps }, set: { item.reps = $0 }), unit: "次")
+                                HStack {
+                                    Text("目标重量")
+                                    Spacer()
+                                    Button { adjustWeight(for: item.id, increase: false) } label: { Image(systemName: "minus").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                                    TextField("重量", text: Binding(get: { weightInputs[item.id] ?? (item.weightKg ?? store.total).formattedWeight }, set: { weightInputs[item.id] = $0 }))
+                                        .keyboardType(.decimalPad).focused($focusedWeight, equals: item.id)
+                                        .multilineTextAlignment(.center).frame(width: 70).accessibilityLabel("目标重量，千克")
+                                    Text("kg").font(.caption)
+                                    Button { adjustWeight(for: item.id, increase: true) } label: { Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                                }
+                                HStack {
+                                    Button("使用当前重量") {
+                                        item.weightKg = store.total
+                                        selections[item.id] = store.selected
+                                        weightInputs[item.id] = store.total.formattedWeight
+                                        focusedWeight = nil
+                                    }
+                                    Spacer()
+                                    Button("库存矫正") { correctWeight(for: item.id) }
+                                }.font(.system(size: 13, weight: .semibold)).foregroundColor(.purple).frame(minHeight: 36)
+                                if let input = weightInputs[item.id], input != (item.weightKg ?? store.total).formattedWeight {
+                                    Text("输入后请点击库存矫正，再开始训练。") .font(.caption).foregroundColor(.orange)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.red.opacity(0.75)))
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .moveDisabled(expandedAction == item.id || actions.count < 2)
+                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                            if actions.count > 1 && !(editing && store.completedCount(for: item) > 0) {
+                                Button(role: .destructive) { actionToRemove = item.id } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                    .onMove { actions.move(fromOffsets: $0, toOffset: $1) }
+
+                    Button {
+                        let action = TrainingPlanAction(name: "", target: 1, reps: defaultReps, weightKg: store.total, groupType: .working)
+                        selections[action.id] = store.selected
+                        actions.append(action)
+                        expandedAction = action.id
+                    } label: {
+                        Label("添加动作", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44)
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    }
+                    .disabled(actions.count >= 20)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    if !valid {
+                        Text(hasUncorrectedWeight ? "输入重量后，请点击库存矫正。" : "请填写每个动作。")
+                            .font(.caption).foregroundColor(.orange)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 12)
+            .environment(\.colorScheme, .dark)
+            .environment(\.editMode, $listEditMode)
+            Button(action: confirm) {
+                Text(editing ? "保存" : "开始训练").font(.system(size: 16, weight: .heavy))
+                    .frame(maxWidth: 160, minHeight: 44)
+                    .background(LinearGradient(colors: [.purple, Color.purple.opacity(0.55)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 10))
+            }.disabled(!valid).opacity(valid ? 1 : 0.5).padding(.horizontal, 12).padding(.bottom, 10)
+        }
+        .foregroundColor(.white).buttonStyle(.plain).tint(.purple)
+        .background(Color(red: 0.07, green: 0.05, blue: 0.08))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.8), lineWidth: 1.5).padding(3).allowsHitTesting(false))
+        .onAppear { if expandedAction == nil { expandedAction = actions.first?.id } }
+    }
+
+    private func numberRow(_ title: String, value: Binding<Int>, unit: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Button { value.wrappedValue = max(1, value.wrappedValue - 1) } label: { Image(systemName: "minus").frame(width: 44, height: 44).contentShape(Rectangle()) }
+            TextField(title, value: value, formatter: NumberFormatter())
+                .keyboardType(.numberPad).multilineTextAlignment(.center).frame(width: 45)
+                .onChange(of: value.wrappedValue) { newValue in
+                    if newValue < 1 || newValue > 999 { value.wrappedValue = min(999, max(1, newValue)) }
+                }
+            Text(unit).font(.caption)
+            Button { value.wrappedValue = min(999, value.wrappedValue + 1) } label: { Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle()) }
+        }
+    }
+
+    private func foldedActionHeader(_ item: TrainingPlanAction) -> some View {
+        HStack {
+            Button {
+                expandedAction = expandedAction == item.id ? nil : item.id
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)  \(item.name)")
+                            .font(.system(size: 15, weight: .bold))
+                        if expandedAction != item.id {
+                            Text("\((item.groupType ?? .working).rawValue) · \(item.target) 组 × \(item.reps ?? defaultReps) 次 · \((item.weightKg ?? store.total).formattedWeight) kg")
+                                .font(.system(size: 12)).foregroundColor(.white.opacity(0.7)).lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: expandedAction != item.id ? "chevron.down" : "chevron.up")
+                }.contentShape(Rectangle()).frame(minHeight: 40)
+            }.buttonStyle(.plain)
         }
     }
 
@@ -359,7 +623,7 @@ struct TrainingPlanEntryForm: View {
         }
         let result: WeightStepResult
         if let current = selections[id] {
-            result = WeightStepCalculator.calculate(plates: store.plates, selected: current, increase: increase)
+            result = WeightStepCalculator.calculate(plates: store.plates, selected: current, barWeight: store.barWeight, increase: increase)
         } else {
             result = WeightStepCalculator.calculate(plates: store.plates, targetKg: actions[index].weightKg ?? store.total, barWeight: store.barWeight, increase: increase)
         }
@@ -410,10 +674,14 @@ struct TrainingEntryForm: View {
     @Binding var action: String
     @Binding var reps: Int
     var target: Binding<Int>? = nil
+    var folded = false
     var cancel: (() -> Void)? = nil
     let confirm: () -> Void
 
     var body: some View {
+        if folded {
+            FoldedRecordForm(action: $action, reps: $reps, cancel: { if let cancel = cancel { cancel() } else { dismiss() } }, confirm: confirm)
+        } else {
         TrainingModalLayout(title: title, confirmTitle: title,
                             confirmDisabled: action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                             cancel: { if let cancel = cancel { cancel() } else { dismiss() } }, confirm: confirm) {
@@ -457,6 +725,7 @@ struct TrainingEntryForm: View {
             .foregroundStyle(.primary)
             .buttonStyle(TrainingModalButtonStyle())
             .tint(TrainingTheme.accent)
+        }
         }
     }
 }
@@ -724,6 +993,7 @@ struct ProvisioningStatusSection: View {
 
 // iPhone Duo 内屏优先：根据可用空间排列日历与记录，折痕区域不放置操作。
 struct InnerCalendarPage: View {
+    @Environment(\.trainingModeUI) private var trainingModeUI
     @EnvironmentObject private var store: TrainingStore
     @Binding var selectedDate: Date
     @State private var editingSet: TrainingSet?
@@ -759,7 +1029,8 @@ struct InnerCalendarPage: View {
 
         }
         .onChange(of: selectedDate) { _ in selectedRecordID = nil }
-        .sheet(item: $editingSet) { set in EditNoteView(set: set) }
+        .sheet(item: Binding(get: { trainingModeUI ? nil : editingSet }, set: { editingSet = $0 })) { set in EditNoteView(set: set) }
+        .fullScreenCover(item: Binding(get: { trainingModeUI ? editingSet : nil }, set: { editingSet = $0 })) { set in EditNoteView(set: set) }
         .alert("删除训练记录？", isPresented: Binding(get: { deletingSet != nil }, set: { if !$0 { deletingSet = nil } })) {
             Button("删除", role: .destructive) {
                 if let id = deletingSet?.id { store.sets.removeAll { $0.id == id } }

@@ -301,7 +301,7 @@ struct ContentView: View {
     }
 
     var recordForm: some View {
-        TrainingEntryForm(title: "记录这一组", action: $recordAction, reps: $recordReps, cancel: { showRecordForm = false }) {
+        TrainingEntryForm(title: "记录这一组", action: $recordAction, reps: $recordReps, folded: isTrainingMode, cancel: { showRecordForm = false }) {
             guard store.activePlan != nil else { showRecordForm = false; showStartRequired = true; return }
             note = recordAction.trimmingCharacters(in: .whitespacesAndNewlines)
             reps = recordReps

@@ -7,11 +7,15 @@ extension FoldedTrainingView {
             let gripWidth = min(geometry.size.width * 0.23, max(125, geometry.size.width * 0.19))
             HStack(spacing: 0) {
                 switchGrip(isLeft: true).frame(width: gripWidth).zIndex(1).disabled(showPlanEditor || showRecordForm)
+                    .opacity(orientationControlsVisible ? 1 : 0).offset(x: orientationControlsVisible ? 0 : -20)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: orientationControlsVisible)
                 landscapeScreen
                     .frame(width: max(0, geometry.size.width - gripWidth * 2), height: geometry.size.height)
                     .contentShape(Rectangle())
                     .clipped()
                 switchGrip(isLeft: false).frame(width: gripWidth).zIndex(1).disabled(showPlanEditor || showRecordForm)
+                    .opacity(orientationControlsVisible ? 1 : 0).offset(x: orientationControlsVisible ? 0 : 20)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: orientationControlsVisible)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .background(Color.black)
@@ -23,13 +27,6 @@ extension FoldedTrainingView {
             Color.black
             if showFullLayout {
                 fullLayout
-            } else if showWeightCalculator {
-                GeometryReader { screen in
-                    HandheldWeightSettings(confirmRequest: menuConfirmRequest) { showWeightCalculator = false; pendingWeightSelection = nil }
-                        .environment(\.handheldControls, false)
-                        .frame(width: screen.size.width, height: screen.size.height)
-                        .clipped()
-                }
             } else if scenePrepared {
                 display
             }
@@ -47,9 +44,6 @@ extension FoldedTrainingView {
                 }
                 .padding(8)
             }
-            if showCustomActionEditor { customActionEditor }
-            if showPlanEditor { planEditor }
-            if showRecordForm { screenRecordForm }
             if let hint = menuHint {
                 VStack {
                     Spacer()

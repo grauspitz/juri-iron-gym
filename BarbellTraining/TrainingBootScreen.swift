@@ -19,6 +19,7 @@ struct TrainingBootScreen: View {
             GeometryReader { geometry in
                 ZStack {
                     bootBackdrop(size: geometry.size)
+                    bootCabinet(size: geometry.size)
                     if !isShutdown && elapsed >= (full ? 0.5 : 0) && !showLogo {
                         Circle().stroke(Color.purple.opacity(0.7), lineWidth: 2)
                             .frame(width: min(geometry.size.width, geometry.size.height) * min(0.7, 0.1 + progress))
@@ -35,11 +36,11 @@ struct TrainingBootScreen: View {
                             Image("TrainingStartupArtwork")
                                 .resizable()
                                 .scaledToFit()
-                                .frame(maxWidth: geometry.size.width * 0.96, maxHeight: geometry.size.height * 0.78)
+                                .frame(maxWidth: geometry.size.width * 0.70, maxHeight: geometry.size.height * 0.78)
                                 .accessibilityLabel("蛛俐铁馆训练系统")
                             if !isShutdown && (full ? elapsed >= 2 : progress >= 0.25) {
                                 progressBar(progress: eased, ready: ready, color: color)
-                                    .frame(width: min(geometry.size.width * 0.7, 460))
+                                    .frame(width: min(geometry.size.width * 0.64, 460))
                                 HStack {
                                     Text(ready ? "READY" : loading < 0.35 ? "LOADING PROFILE" : loading < 0.7 ? "CALIBRATING EQUIPMENT" : "PREPARING TRAINING")
                                     Spacer()
@@ -47,7 +48,7 @@ struct TrainingBootScreen: View {
                                 }
                                 .font(.custom("Orbitron-Regular", size: max(7, min(10, geometry.size.height * 0.03))))
                                 .foregroundStyle(color)
-                                .frame(width: min(geometry.size.width * 0.7, 460))
+                                .frame(width: min(geometry.size.width * 0.64, 460))
                             }
                         }
                     }
@@ -74,6 +75,32 @@ struct TrainingBootScreen: View {
         .accessibilityHidden(true)
     }
 
+    private func bootCabinet(size: CGSize) -> some View {
+        let sideWidth = size.width * 0.15
+        return ZStack {
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.purple.opacity(0.65), lineWidth: 1)
+                .padding(3)
+            HStack(spacing: 0) {
+                BootCabinetSide()
+                    .frame(width: sideWidth)
+                Spacer(minLength: 0)
+                BootCabinetSide()
+                    .scaleEffect(x: -1, y: 1)
+                    .frame(width: sideWidth)
+            }
+            .padding(.vertical, 4)
+            BootInnerFrameShape()
+                .fill(Color.black.opacity(0.72))
+                .overlay(BootInnerFrameShape().stroke(Color(red: 0.76, green: 0.16, blue: 0.89).opacity(0.85), lineWidth: 1))
+                .overlay(BootInnerFrameShape().stroke(Color.pink.opacity(0.25), lineWidth: 3).blur(radius: 2))
+                .frame(width: size.width * 0.72, height: max(0, size.height - 10))
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private func progressBar(progress: Double, ready: Bool, color: Color) -> some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
@@ -90,6 +117,151 @@ struct TrainingBootScreen: View {
             }
         }
         .frame(height: 7)
+    }
+}
+
+private struct BootCabinetSide: View {
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let height = geometry.size.height
+            ZStack {
+                BootSideShape()
+                    .fill(LinearGradient(colors: [Color(red: 0.13, green: 0.05, blue: 0.20), Color(red: 0.045, green: 0.02, blue: 0.09), Color(red: 0.15, green: 0.05, blue: 0.22)], startPoint: .leading, endPoint: .trailing))
+                    .overlay(BootSideShape().stroke(Color.purple.opacity(0.75), lineWidth: 1))
+                VStack(spacing: max(2, height * 0.015)) {
+                    ForEach(0..<12, id: \.self) { _ in
+                        HStack(spacing: max(2, width * 0.05)) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                Rectangle().fill(Color.purple.opacity(0.45))
+                                    .frame(width: max(1, min(3, width * 0.04)), height: max(1, min(3, width * 0.04)))
+                            }
+                        }
+                    }
+                }
+                .offset(x: width * 0.16)
+                Capsule()
+                    .fill(LinearGradient(colors: [.white, .pink, .purple], startPoint: .top, endPoint: .bottom))
+                    .frame(width: max(2, min(5, width * 0.09)), height: height * 0.18)
+                    .shadow(color: .pink.opacity(0.9), radius: 5)
+                    .offset(x: -width * 0.22)
+                VStack {
+                    accentLines(width: width).padding(.top, height * 0.04)
+                    Spacer()
+                    ventLines(width: width).padding(.bottom, height * 0.035)
+                }
+                .padding(.horizontal, width * 0.18)
+                VStack {
+                    screw(width: width).padding(.top, height * 0.09)
+                    Spacer()
+                    screw(width: width).padding(.bottom, height * 0.15)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, width * 0.08)
+            }
+        }
+    }
+
+    private func screw(width: CGFloat) -> some View {
+        Circle().fill(LinearGradient(colors: [.white.opacity(0.7), .gray, .black], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .frame(width: max(3, min(7, width * 0.11)), height: max(3, min(7, width * 0.11)))
+            .overlay(Circle().stroke(Color.black, lineWidth: 0.7))
+    }
+
+    private func ventLines(width: CGFloat) -> some View {
+        VStack(spacing: max(1, width * 0.04)) {
+            ForEach(0..<3, id: \.self) { index in
+                Capsule().fill(Color.black.opacity(0.9))
+                    .frame(width: width * (0.48 - CGFloat(index) * 0.06), height: max(1, width * 0.04))
+                    .rotationEffect(.degrees(14))
+            }
+        }
+    }
+
+    private func accentLines(width: CGFloat) -> some View {
+        ZStack {
+            BootLightRecess()
+                .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.10, blue: 0.31), Color(red: 0.06, green: 0.02, blue: 0.12)], startPoint: .top, endPoint: .bottom))
+                .overlay(BootLightRecess().stroke(Color.purple.opacity(0.85), lineWidth: 0.8))
+            HStack(spacing: max(1, width * 0.035)) {
+                ForEach(0..<3, id: \.self) { _ in
+                    BootLightStripe()
+                        .fill(LinearGradient(colors: [.white, Color(red: 1, green: 0.35, blue: 0.91), Color(red: 0.83, green: 0.05, blue: 0.72)], startPoint: .top, endPoint: .bottom))
+                        .frame(width: max(2, width * 0.075), height: max(3, width * 0.16))
+                }
+            }
+            .shadow(color: .pink.opacity(0.65), radius: 2)
+        }
+        .frame(width: width * 0.62, height: max(7, width * 0.25))
+    }
+}
+
+private struct BootLightRecess: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.width * 0.18, y: 0))
+        path.addLine(to: CGPoint(x: rect.width, y: 0))
+        path.addLine(to: CGPoint(x: rect.width * 0.82, y: rect.height))
+        path.addLine(to: CGPoint(x: 0, y: rect.height))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct BootLightStripe: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.width * 0.38, y: 0))
+        path.addLine(to: CGPoint(x: rect.width, y: 0))
+        path.addLine(to: CGPoint(x: rect.width * 0.62, y: rect.height))
+        path.addLine(to: CGPoint(x: 0, y: rect.height))
+        path.closeSubpath()
+        return path
+    }
+
+}
+
+private struct BootInnerFrameShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let cut = min(rect.width * 0.035, rect.height * 0.055)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + cut, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - cut, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + cut))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - cut))
+        path.addLine(to: CGPoint(x: rect.maxX - cut, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + cut, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - cut))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + cut))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct BootSideShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + rect.width * x, y: rect.minY + rect.height * y)
+        }
+        var path = Path()
+        path.move(to: point(0, 0.02))
+        path.addLine(to: point(1, 0.02))
+        path.addLine(to: point(0.88, 0.08))
+        path.addLine(to: point(0.88, 0.91))
+        path.addLine(to: point(1, 0.99))
+        path.addLine(to: point(0, 0.99))
+        path.addLine(to: point(0, 0.83))
+        path.addLine(to: point(0.26, 0.77))
+        path.addLine(to: point(0.38, 0.73))
+        path.addLine(to: point(0.38, 0.59))
+        path.addLine(to: point(0.25, 0.55))
+        path.addLine(to: point(0.25, 0.31))
+        path.addLine(to: point(0.38, 0.27))
+        path.addLine(to: point(0.38, 0.17))
+        path.addLine(to: point(0.13, 0.17))
+        path.addLine(to: point(0, 0.17))
+        path.closeSubpath()
+        return path
     }
 }
 

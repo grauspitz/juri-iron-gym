@@ -35,18 +35,25 @@ extension ContentView {
 
     var foldedFullLayout: some View {
         VStack(spacing: 0) {
-            HStack {
-                if !isTrainingLandscape {
+            ZStack {
+                HStack(spacing: 6) {
+                    Text("///").foregroundColor(.red)
+                    Text(showCalculator ? "自动配重" : showTools ? "工具与设置" : showOverview ? "训练概览" : "完整功能")
+                        .foregroundColor(.white).lineLimit(1).minimumScaleFactor(0.7)
+                    Text("///").foregroundColor(.red)
+                }.font(.system(size: 18, weight: .heavy))
+                HStack {
                     Button("返回", action: closeTrainingMenu)
-                        .buttonStyle(TrainingModalButtonStyle())
+                        .font(.system(size: 14, weight: .bold))
+                        .frame(minWidth: 60, minHeight: 44).contentShape(Rectangle())
+                    Spacer()
+                    Color.clear.frame(width: 60, height: 44).allowsHitTesting(false)
                 }
-                Spacer()
-                Text(showCalculator ? "自动配重" : showTools ? "工具与设置" : showOverview ? "训练概览" : "完整功能")
-                    .font(.system(size: 15, weight: .bold, design: .monospaced)).tracking(1).foregroundStyle(Color(red: 0.72, green: 0.94, blue: 0.77)).lineLimit(1)
-                Spacer()
             }
-            .padding(.horizontal, 8)
-            .background(Color(red: 0.08, green: 0.03, blue: 0.14))
+            .padding(.horizontal, 12)
+            .background(Color(red: 0.07, green: 0.05, blue: 0.08))
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.red.opacity(0.65)).frame(height: 1) }
+            .layoutPriority(1)
             Group {
                 if showBarSettings {
                     BarWeightView(onClose: { showBarSettings = false })
@@ -68,6 +75,9 @@ extension ContentView {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
+        .background(Color(red: 0.07, green: 0.05, blue: 0.08))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.8), lineWidth: 1.5).padding(3).allowsHitTesting(false))
+        .tint(Color(red: 0.65, green: 0.27, blue: 0.86))
         .environment(\.colorScheme, .dark)
         .environment(\.handheldControls, false)
         .environment(\.arcadeMenuFocus, arcadeMenuFocus)
@@ -174,7 +184,8 @@ extension ContentView {
             Button("取消", role: .cancel) { pendingTodayDelete = [] }
         } message: { Text("删除后无法撤销。") }
         .fullScreenCover(isPresented: $showHistory) { HistoryView() }
-        .sheet(item: $editingTodaySet) { set in EditNoteView(set: set) }
+        .sheet(item: Binding(get: { isTrainingMode ? nil : editingTodaySet }, set: { editingTodaySet = $0 })) { set in EditNoteView(set: set) }
+        .fullScreenCover(item: Binding(get: { isTrainingMode ? editingTodaySet : nil }, set: { editingTodaySet = $0 })) { set in EditNoteView(set: set) }
     }
 
     var innerStatisticsContent: some View {
@@ -186,7 +197,8 @@ extension ContentView {
             Button("删除", role: .destructive) { store.sets.removeAll { pendingTodayDelete.contains($0.id) } }
             Button("取消", role: .cancel) { pendingTodayDelete = [] }
         } message: { Text("删除后无法撤销。") }
-        .sheet(item: $editingTodaySet) { set in EditNoteView(set: set) }
+        .sheet(item: Binding(get: { isTrainingMode ? nil : editingTodaySet }, set: { editingTodaySet = $0 })) { set in EditNoteView(set: set) }
+        .fullScreenCover(item: Binding(get: { isTrainingMode ? editingTodaySet : nil }, set: { editingTodaySet = $0 })) { set in EditNoteView(set: set) }
     }
 
     var innerAdviceContent: some View {
