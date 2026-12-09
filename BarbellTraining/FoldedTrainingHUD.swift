@@ -5,6 +5,9 @@ struct FoldedTrainingHUD: View {
     @Environment(\.handheldControls) private var handheldControls
     @Binding var note: String
     @State private var actionToDelete: String?
+    @State private var showActionList = false
+    @GestureState private var wheelDrag: CGFloat = 0
+    @AppStorage("actionWheelFeedback") private var wheelFeedback = true
     let reps: Int
     let totalWeight: Double
     let barWeight: Double
@@ -15,7 +18,11 @@ struct FoldedTrainingHUD: View {
     let informationY: CGFloat
 
     private let neon = Color(red: 0.74, green: 1, blue: 0.12)
-    private var modes: [String] { TrainingStore.standardActions + store.customActions }
+    private var modes: [String] {
+        let values = TrainingStore.standardActions + store.customActions
+        return note.isEmpty || values.contains(where: { TrainingStore.actionKey($0) == TrainingStore.actionKey(note) }) ? values : values + [note]
+    }
+    private var selectedIndex: Int { modes.firstIndex { TrainingStore.actionKey($0) == TrainingStore.actionKey(note) } ?? 0 }
 
     var body: some View {
         GeometryReader { geometry in
@@ -24,10 +31,10 @@ struct FoldedTrainingHUD: View {
             let buttonHeight = min(max(size.height * 0.085, 26), 34)
             let topCenterY = max(buttonHeight, 44) / 2 + 8
             let modesWidth = min(size.width * 0.37, max(0, size.width / 2 - 52))
+            let modesHeight = min(size.height * 0.40, modesWidth * 0.49)
             ZStack(alignment: .topLeading) {
-                modeButtons(height: buttonHeight, width: modesWidth)
-                    .frame(width: modesWidth, height: min(size.height * 0.45, CGFloat((modes.count + 4) / 5) * (buttonHeight + 2) + 14), alignment: .topLeading)
-                    .offset(x: 8, y: topCenterY - (buttonHeight + 16) / 2)
+                actionWheel(width: modesWidth, height: modesHeight)
+                    .offset(x: 8, y: 4)
                     .zIndex(1)
 
                 fightHUD(width: size.width)
@@ -49,64 +56,103 @@ struct FoldedTrainingHUD: View {
             }
             Button("取消", role: .cancel) { actionToDelete = nil }
         } message: { Text("仅删除没有训练记录且未加入当前计划的自定义动作。") }
-    }
-
-    @ViewBuilder private func modeButtons(height: CGFloat, width: CGFloat) -> some View {
-        modeButtonRow(height: height, width: width)
-    }
-
-    private func modeButtonRow(height: CGFloat, width: CGFloat) -> some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 5), spacing: 2) {
-                ForEach(modes, id: \.self) { mode in
-                    modeButton(mode, height: height)
+        .sheet(isPresented: $showActionList) {
+            NavigationStack {
+                List {
+                    ForEach(modes, id: \.self) { mode in
+                        Button {
+                            select(mode)
+                            showActionList = false
+                        } label: {
+                            HStack {
+                                Text(mode).foregroundColor(.primary)
+                                Spacer()
+                                if TrainingStore.actionKey(note) == TrainingStore.actionKey(mode) { Image(systemName: "checkmark").foregroundColor(.purple) }
+                            }
+                        }
+                        .contextMenu {
+                            if store.canDeleteCustomAction(mode) {
+                                Button("删除动作", role: .destructive) { showActionList = false; actionToDelete = mode }
+                            }
+                        }
+                    }
                 }
+                .navigationTitle("选择动作").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showActionList = false } } }
             }
-            .padding(.horizontal, width * 0.085).padding(.vertical, 8)
-        }
-        .background {
-            GeometryReader { geometry in
-                Image("ActionBarMetal")
-                    .resizable()
-                    .frame(width: geometry.size.width, height: geometry.size.height * 2.35)
-                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-            }
-            .clipped().allowsHitTesting(false)
         }
     }
 
-    private func modeButton(_ name: String, height: CGFloat) -> some View {
-        let selected = TrainingStore.actionKey(note) == TrainingStore.actionKey(name)
-        return Button { TrainingFeedback.tap(); note = name } label: {
-            HStack {
-                Spacer(minLength: 0)
-                Text(name).font(.custom("ZCOOLQingKeHuangYou-Regular", size: max(13, height * 0.60)).weight(.bold))
-                    .lineLimit(1).minimumScaleFactor(0.5)
-                Spacer(minLength: 0)
+    private func actionWheel(width: CGFloat, height: CGFloat) -> some View {
+        let rowHeight = height * 0.30
+        return ZStack {
+            Image("ActionWheelReference").resizable().frame(width: width, height: height).allowsHitTesting(false)
+            ZStack {
+                wheelLabel(at: selectedIndex - 1, height: height * 0.17, selected: false)
+                    .offset(y: -height * 0.28)
+                wheelLabel(at: selectedIndex, height: height * 0.30, selected: true)
+                wheelLabel(at: selectedIndex + 1, height: height * 0.17, selected: false)
+                    .offset(y: height * 0.28)
             }
-            .foregroundStyle(selected ? Color.black : Color.white)
-            .padding(.horizontal, 3)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .background {
-                GeometryReader { geometry in
-                    Image(selected ? "ActionTabSelected" : "ActionTabNormal")
-                        .resizable()
-                        .frame(width: geometry.size.width * (selected ? 1.4 : 1.85), height: geometry.size.height * (selected ? 1.8 : 2.65))
-                        .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                }
-                .clipped().allowsHitTesting(false)
-            }
+            .offset(y: max(-rowHeight * 0.3, min(rowHeight * 0.3, wheelDrag)))
+            .frame(width: width * 0.50, height: height * 0.70)
+            .clipped()
             .contentShape(Rectangle())
+            .onTapGesture { showActionList = true }
+            .gesture(DragGesture(minimumDistance: 10)
+                .updating($wheelDrag) { value, state, _ in state = value.translation.height }
+                .onEnded { value in
+                    let distance = abs(value.predictedEndTranslation.height) > abs(value.translation.height) ? value.predictedEndTranslation.height : value.translation.height
+                    guard abs(distance) > 12 else { return }
+                    let steps = min(modes.count - 1, max(1, Int((abs(distance) / max(1, rowHeight)).rounded())))
+                    shift(distance < 0 ? steps : -steps)
+                })
+            .position(x: width * 0.48, y: height * 0.50)
+            wheelArrow(direction: -1)
+                .frame(width: width * 0.12, height: height * 0.25)
+                .position(x: width * 0.86, y: height * 0.32)
+            wheelArrow(direction: 1)
+                .frame(width: width * 0.12, height: height * 0.25)
+                .position(x: width * 0.86, y: height * 0.67)
         }
-        .buttonStyle(ModePressStyle())
-        .contextMenu {
-            if store.canDeleteCustomAction(name) {
-                Button("删除动作", role: .destructive) { actionToDelete = name }
+        .frame(width: width, height: height)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func wheelLabel(at index: Int, height: CGFloat, selected: Bool) -> some View {
+        let name = index >= 0 && index < modes.count ? modes[index] : ""
+        return Group {
+            if selected {
+                WheelMarquee(text: name).foregroundColor(.black)
+            } else {
+                Text(name).font(.system(size: max(10, height * 0.65), weight: .bold))
+                    .foregroundColor(.white.opacity(0.42)).blur(radius: 0.5)
+                    .lineLimit(1).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .accessibilityLabel("\(name)\(selected ? "，已选择" : "")")
-        .accessibilityHint(store.canDeleteCustomAction(name) ? "选择动作；长按可删除" : "选择动作会替换备注内容")
+        .frame(height: height)
+        .accessibilityHidden(!selected)
+    }
+
+    private func wheelArrow(direction: Int) -> some View {
+        Button { shift(direction) } label: {
+            Color.clear.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(direction < 0 ? "上一个动作" : "下一个动作")
+    }
+
+    private func shift(_ amount: Int) {
+        guard !modes.isEmpty else { return }
+        let index = min(modes.count - 1, max(0, selectedIndex + amount))
+        guard index != selectedIndex else { return }
+        withAnimation(.easeOut(duration: 0.18)) { select(modes[index]) }
+    }
+
+    private func select(_ name: String) {
+        guard TrainingStore.actionKey(note) != TrainingStore.actionKey(name) else { return }
+        note = name
+        if wheelFeedback { TrainingSound.adjust(); TrainingFeedback.adjustHaptic() }
     }
 
     private func fightHUD(width: CGFloat) -> some View {
@@ -189,12 +235,25 @@ struct FoldedTrainingHUD: View {
     }
 }
 
-private struct ModePressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .brightness(configuration.isPressed ? 0.12 : 0)
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+private struct WheelMarquee: View {
+    let text: String
+    @State private var textWidth: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geometry in
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                let overflow = max(0, textWidth - geometry.size.width + 12)
+                let travel = overflow / 18
+                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: max(1, travel * 2 + 2))
+                let progress = min(travel, max(0, phase - 1), max(0, travel * 2 + 1 - phase))
+                Text(text).font(.custom("ZCOOLQingKeHuangYou-Regular", size: max(12, geometry.size.height * 0.58)).weight(.bold))
+                    .lineLimit(1).fixedSize()
+                    .background(GeometryReader { proxy in Color.clear.onAppear { textWidth = proxy.size.width }.onChange(of: text) { _ in textWidth = proxy.size.width } })
+                    .offset(x: overflow > 0 ? -progress * 18 : 0)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: overflow > 0 ? .leading : .center)
+            }
+            .clipped()
+        }
     }
 }
 

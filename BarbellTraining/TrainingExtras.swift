@@ -57,15 +57,10 @@ struct TrainingPlanControls: View {
                 }.font(.caption)
             } else {
                 let todayCount = store.sets.filter { Calendar.current.isDateInToday($0.date) }.count
-                if todayCount >= target {
-                    Text("今日已完成 \(todayCount) / \(target) 组")
-                        .font(compact ? .caption : .subheadline.weight(.semibold))
-                        .foregroundStyle(.green)
-                } else if todayCount > 0 && !compact {
-                    Text("今日已记录 \(todayCount) 组 · 当前目标 \(target) 组")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                startButton(todayCount: todayCount)
+                Text(todayCount > 0 ? "暂无进行中的计划 · 今日已记录 \(todayCount) 组" : "暂无进行中的计划")
+                    .font(compact ? .caption : .subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                startButton
                     .frame(maxWidth: prominentStart ? .infinity : nil)
                     .buttonStyle(TrainingActionStyle(kind: prominentStart ? .primary : .secondary))
             }
@@ -109,8 +104,8 @@ struct TrainingPlanControls: View {
         let group = action.groupType.map { " · \($0.rawValue)" } ?? ""
         return "\(action.name)\(group)：\(store.completedCount(for: action))/\(action.target) 组\(weight)"
     }
-    private func startButton(todayCount: Int) -> some View {
-        Button(todayCount >= target ? "开始新训练" : "开始训练") {
+    private var startButton: some View {
+        Button("开始训练") {
             TrainingSound.tap()
             if compact { TrainingFeedback.adjustHaptic() }
             if let startInScreen = startInScreen { startInScreen(); return }
@@ -171,14 +166,10 @@ struct TrainingModalLayout<Content: View>: View {
 
 struct TrainingModalHeaderButtonStyle: ButtonStyle {
     var confirm = false
-    @Environment(\.trainingModeUI) private var trainingModeUI
     @Environment(\.isEnabled) private var isEnabled
 
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        if trainingModeUI {
-            TrainingModalButtonStyle(confirm: confirm).makeBody(configuration: configuration)
-        } else {
-            configuration.label
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(confirm ? .white : .primary)
                 .padding(.horizontal, 15)
@@ -187,7 +178,6 @@ struct TrainingModalHeaderButtonStyle: ButtonStyle {
                 .overlay(Capsule().stroke(Color.black.opacity(confirm ? 0 : 0.06), lineWidth: 1))
                 .shadow(color: .black.opacity(isEnabled ? 0.07 : 0), radius: 4, y: 2)
                 .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
-        }
     }
 }
 
@@ -209,7 +199,7 @@ struct TrainingPlanEntryForm: View {
     @State private var expandedAction: UUID?
     @State private var collapsedActions: Set<UUID> = []
     @State private var selectedHistoryTitle: String?
-    @State private var listEditMode: EditMode = .active
+    @State private var draggedAction: UUID?
 
     private var valid: Bool {
         let names = actions.map { TrainingStore.actionKey($0.name) }
@@ -228,6 +218,8 @@ struct TrainingPlanEntryForm: View {
             if folded { foldedBody } else { normalBody }
         }
             .onAppear {
+                collapsedActions = Set(actions.map(\.id))
+                expandedAction = nil
                 for index in actions.indices where actions[index].weightKg == nil {
                     actions[index].weightKg = store.total
                     selections[actions[index].id] = store.selected
@@ -266,8 +258,8 @@ struct TrainingPlanEntryForm: View {
                         }
                         selections.removeAll()
                         weightInputs.removeAll()
-                        expandedAction = actions.first?.id
-                        collapsedActions.removeAll()
+                        expandedAction = nil
+                        collapsedActions = Set(actions.map(\.id))
                     }
                     historyToUse = nil
                 }
@@ -291,25 +283,16 @@ struct TrainingPlanEntryForm: View {
                     }
                 }
                 ForEach($actions) { $item in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                        if collapsedActions.contains(item.id) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if !collapsedActions.contains(item.id) {
+                        HStack(spacing: 10) {
+                            dragHandle(item, color: .secondary)
                             Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
-                                .foregroundColor(.black.opacity(0.7))
-                        } else {
-                            Button {
-                                collapsedActions.insert(item.id)
-                            } label: {
-                                HStack {
-                                    Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
-                                    Spacer()
-                                    Image(systemName: "chevron.up")
-                                }
-                                .foregroundColor(.black.opacity(0.7))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)，收起")
+                                .font(.subheadline.weight(.semibold)).foregroundColor(.secondary)
+                            Spacer()
+                            Button { collapsedActions.insert(item.id) } label: {
+                                Image(systemName: "chevron.up").frame(width: 40, height: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain).foregroundColor(.secondary).accessibilityLabel("收起动作")
                         }
                         }
                         if !collapsedActions.contains(item.id) {
@@ -334,7 +317,7 @@ struct TrainingPlanEntryForm: View {
                                 }
                             }
                             Stepper("目标组数：\(item.target) 组", value: $item.target, in: 1...999)
-                                .foregroundColor(.black)
+                                .foregroundColor(.black).frame(minHeight: 48)
                             Picker("组别", selection: Binding(
                                 get: { item.groupType ?? .working },
                                 set: { item.groupType = $0 }
@@ -342,11 +325,11 @@ struct TrainingPlanEntryForm: View {
                                 ForEach(TrainingGroupType.allCases) { type in
                                     Text(type.rawValue).tag(type)
                                 }
-                            }.pickerStyle(.segmented)
+                            }.pickerStyle(.segmented).frame(minHeight: 44)
                             Stepper("每组次数：\(item.reps ?? defaultReps) 次", value: Binding(
                                 get: { item.reps ?? defaultReps },
                                 set: { item.reps = $0 }
-                            ), in: 1...999).foregroundColor(.black)
+                            ), in: 1...999).foregroundColor(.black).frame(minHeight: 48)
                             Stepper {
                                 HStack(spacing: 2) {
                                     Text("目标重量：")
@@ -364,37 +347,34 @@ struct TrainingPlanEntryForm: View {
                                 adjustWeight(for: item.id, increase: true)
                             } onDecrement: {
                                 adjustWeight(for: item.id, increase: false)
-                            }.foregroundColor(.black)
+                            }.foregroundColor(.black).frame(minHeight: 48)
                             Button("库存矫正") { correctWeight(for: item.id) }
                             if let input = weightInputs[item.id], input != (item.weightKg ?? store.total).formattedWeight {
                                 Text("输入后请点击库存矫正，再保存计划。")
                                     .font(.footnote).foregroundColor(.secondary)
                             }
                         } else {
-                            Button {
-                                collapsedActions.remove(item.id)
-                            } label: {
-                                HStack {
+                            HStack(spacing: 10) {
+                                    dragHandle(item, color: .secondary)
                                     VStack(alignment: .leading, spacing: 4) {
+                                        Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
+                                            .font(.caption.weight(.semibold)).foregroundColor(.secondary)
                                         Text(item.name.isEmpty ? "未填写动作" : item.name)
-                                            .foregroundColor(.primary)
+                                            .font(.headline).foregroundColor(.primary)
                                         Text("\((item.groupType ?? .working).rawValue) · \(item.target) 组 × \(item.reps ?? defaultReps) 次 · \((item.weightKg ?? store.total).formattedWeight) kg")
                                             .font(.footnote)
                                             .foregroundColor(.secondary)
                                     }
                                     Spacer()
-                                    Image(systemName: "chevron.down")
-                                        .foregroundColor(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .contentShape(Rectangle())
+                                    Button { collapsedActions.remove(item.id) } label: {
+                                        Image(systemName: "chevron.down").frame(width: 40, height: 44).contentShape(Rectangle())
+                                    }.buttonStyle(.plain).foregroundColor(.secondary).accessibilityLabel("展开动作")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)，展开")
+                            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                         }
                     }
-                    .moveDisabled(!collapsedActions.contains(item.id) || actions.count < 2)
-                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    .onDrop(of: [UTType.text], delegate: PlanActionDropDelegate(target: item.id, actions: $actions, draggedAction: $draggedAction))
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if actions.count > 1 && !(editing && store.completedCount(for: item) > 0) {
                             Button(role: .destructive) { actionToRemove = item.id } label: {
                                 Label("删除", systemImage: "trash")
@@ -402,14 +382,16 @@ struct TrainingPlanEntryForm: View {
                         }
                     }
                 }
-                .onMove { actions.move(fromOffsets: $0, toOffset: $1) }
                 Button {
                     let action = TrainingPlanAction(name: "", target: 1, reps: defaultReps, weightKg: store.total, groupType: .working)
                     selections[action.id] = store.selected
                     actions.append(action)
                 } label: {
-                    Text("添加动作").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    Label("添加动作", systemImage: "plus.circle.fill")
+                        .font(.subheadline.weight(.semibold)).foregroundColor(TrainingTheme.accent)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .center).contentShape(Rectangle())
                 }
+                    .buttonStyle(.plain)
                     .disabled(actions.count >= 20)
                 if !valid {
                     Text(hasUncorrectedWeight ? "输入重量后，请点击库存矫正。" : "请填写每个动作。")
@@ -422,7 +404,6 @@ struct TrainingPlanEntryForm: View {
             }
             .buttonStyle(TrainingModalButtonStyle())
             .tint(TrainingTheme.accent)
-            .environment(\.editMode, .constant(.active))
 
         }
     }
@@ -516,8 +497,8 @@ struct TrainingPlanEntryForm: View {
                         .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .moveDisabled(expandedAction == item.id || actions.count < 2)
-                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                        .onDrop(of: [UTType.text], delegate: PlanActionDropDelegate(target: item.id, actions: $actions, draggedAction: $draggedAction))
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if actions.count > 1 && !(editing && store.completedCount(for: item) > 0) {
                                 Button(role: .destructive) { actionToRemove = item.id } label: {
                                     Label("删除", systemImage: "trash")
@@ -525,8 +506,6 @@ struct TrainingPlanEntryForm: View {
                             }
                         }
                     }
-                    .onMove { actions.move(fromOffsets: $0, toOffset: $1) }
-
                     Button {
                         let action = TrainingPlanAction(name: "", target: 1, reps: defaultReps, weightKg: store.total, groupType: .working)
                         selections[action.id] = store.selected
@@ -551,7 +530,6 @@ struct TrainingPlanEntryForm: View {
             .scrollContentBackground(.hidden)
             .padding(.horizontal, 12)
             .environment(\.colorScheme, .dark)
-            .environment(\.editMode, $listEditMode)
             Button(action: confirm) {
                 Text(editing ? "保存" : "开始训练").font(.system(size: 16, weight: .heavy))
                     .frame(maxWidth: 160, minHeight: 44)
@@ -561,7 +539,6 @@ struct TrainingPlanEntryForm: View {
         .foregroundColor(.white).buttonStyle(.plain).tint(.purple)
         .background(Color(red: 0.07, green: 0.05, blue: 0.08))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.8), lineWidth: 1.5).padding(3).allowsHitTesting(false))
-        .onAppear { if expandedAction == nil { expandedAction = actions.first?.id } }
     }
 
     private func numberRow(_ title: String, value: Binding<Int>, unit: String) -> some View {
@@ -580,24 +557,51 @@ struct TrainingPlanEntryForm: View {
     }
 
     private func foldedActionHeader(_ item: TrainingPlanAction) -> some View {
-        HStack {
+        HStack(spacing: 10) {
+            dragHandle(item, color: .white.opacity(0.65))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0)  + 1)  \(item.name)")
+                    .font(.system(size: 15, weight: .bold))
+                if expandedAction != item.id {
+                    Text("\((item.groupType ?? .working).rawValue) · \(item.target) 组 × \(item.reps ?? defaultReps) 次 · \((item.weightKg ?? store.total).formattedWeight) kg")
+                        .font(.system(size: 12)).foregroundColor(.white.opacity(0.7)).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             Button {
                 expandedAction = expandedAction == item.id ? nil : item.id
             } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)  \(item.name)")
-                            .font(.system(size: 15, weight: .bold))
-                        if expandedAction != item.id {
-                            Text("\((item.groupType ?? .working).rawValue) · \(item.target) 组 × \(item.reps ?? defaultReps) 次 · \((item.weightKg ?? store.total).formattedWeight) kg")
-                                .font(.system(size: 12)).foregroundColor(.white.opacity(0.7)).lineLimit(1)
-                        }
-                    }
-                    Spacer()
-                    Image(systemName: expandedAction != item.id ? "chevron.down" : "chevron.up")
-                }.contentShape(Rectangle()).frame(minHeight: 40)
+                Image(systemName: expandedAction != item.id ? "chevron.down" : "chevron.up")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain)
+                .accessibilityLabel(expandedAction == item.id ? "收起动作" : "展开动作")
+            if actions.count > 1 && !(editing && store.completedCount(for: item) > 0) {
+                Button {
+                    actionToRemove = item.id
+                } label: {
+                    Image(systemName: "trash")
+                        .foregroundColor(.red)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
+            }
         }
+    }
+
+    private func dragHandle(_ item: TrainingPlanAction, color: Color) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 18, weight: .medium))
+            .foregroundColor(color.opacity(actions.count > 1 ? 1 : 0.35))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .onDrag {
+                draggedAction = item.id
+                return NSItemProvider(object: item.id.uuidString as NSString)
+            }
+            .accessibilityLabel("拖动调整动作顺序")
     }
 
     private func applyRecordedWeight(for id: UUID, name: String) {
@@ -664,6 +668,26 @@ struct TrainingPlanEntryForm: View {
         actions[index].weightKg = weight
         weightInputs[id] = weight.formattedWeight
         TrainingSound.adjust()
+    }
+}
+
+private struct PlanActionDropDelegate: DropDelegate {
+    let target: UUID
+    @Binding var actions: [TrainingPlanAction]
+    @Binding var draggedAction: UUID?
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = draggedAction, dragged != target,
+              let from = actions.firstIndex(where: { $0.id == dragged }),
+              let to = actions.firstIndex(where: { $0.id == target }) else { return }
+        withAnimation { actions.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggedAction = nil
+        return true
     }
 }
 

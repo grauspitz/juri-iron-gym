@@ -145,6 +145,7 @@ extension ContentView {
                 Text("快速启动").tag("quick")
             }
             Toggle("启动音效", isOn: $trainingStartupSound)
+            Toggle("动作滚轮音效与震动", isOn: $actionWheelFeedback)
         }
     }
 

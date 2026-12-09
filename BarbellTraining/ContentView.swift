@@ -60,6 +60,7 @@ struct ContentView: View {
     @AppStorage("plateSortAscending") var plateSortAscending = false
     @AppStorage("trainingStartupStyle") var trainingStartupStyle = "automatic"
     @AppStorage("trainingStartupSound") var trainingStartupSound = true
+    @AppStorage("actionWheelFeedback") var actionWheelFeedback = true
 
     var isOuterCalendar: Bool {
         !isTrainingMode && horizontalSizeClass == .compact && verticalSizeClass == .compact
@@ -80,7 +81,7 @@ struct ContentView: View {
                         let fold = horizontalFold(in: geometry) ?? CGRect(x: 0, y: geometry.size.height * 0.45, width: geometry.size.width, height: 0)
                         let leadingInset = safeGeometry.safeAreaInsets.leading
                         let trailingInset = safeGeometry.safeAreaInsets.trailing
-                        FoldedTrainingView(fold: fold, height: geometry.size.height, width: geometry.size.width, isLandscape: geometry.size.width > geometry.size.height, leadingInset: leadingInset, trailingInset: trailingInset, bottomInset: safeGeometry.safeAreaInsets.bottom, reps: $reps, note: $note, deadline: $restDeadline, pausedSeconds: $pausedRestSeconds, duration: $restDuration, totalDuration: $restTotalDuration, showFullLayout: $showFullLayout, menuFocus: $arcadeMenuFocus, selectedPlateID: $selectedFoldedPlateID, showWeightCalculator: $showFoldedWeightCalculator, pendingWeightSelection: $pendingFoldedWeightSelection, showCustomActionEditor: $showFoldedCustomActionEditor, customActionDraft: $foldedCustomActionDraft, fullLayout: AnyView(foldedFullLayout), recordForm: AnyView(recordForm), showRecordForm: $showRecordForm, menuBack: closeTrainingMenu, menuConfirm: confirmFocusedTrainingMenu, record: recordSet, reuse: reusePreviousSet, exit: exitTrainingMode, fullStartup: fullTrainingStartup, isExiting: isTrainingModeExiting)
+                        FoldedTrainingView(fold: fold, height: geometry.size.height, width: geometry.size.width, isLandscape: false, leadingInset: leadingInset, trailingInset: trailingInset, bottomInset: safeGeometry.safeAreaInsets.bottom, reps: $reps, note: $note, deadline: $restDeadline, pausedSeconds: $pausedRestSeconds, duration: $restDuration, totalDuration: $restTotalDuration, showFullLayout: $showFullLayout, menuFocus: $arcadeMenuFocus, selectedPlateID: $selectedFoldedPlateID, showWeightCalculator: $showFoldedWeightCalculator, pendingWeightSelection: $pendingFoldedWeightSelection, showCustomActionEditor: $showFoldedCustomActionEditor, customActionDraft: $foldedCustomActionDraft, fullLayout: AnyView(foldedFullLayout), recordForm: AnyView(recordForm), showRecordForm: $showRecordForm, menuBack: closeTrainingMenu, menuConfirm: confirmFocusedTrainingMenu, record: recordSet, reuse: reusePreviousSet, exit: exitTrainingMode, fullStartup: fullTrainingStartup, isExiting: isTrainingModeExiting)
                             .transition(.opacity)
                     } else {
                         dashboard.transition(.opacity)
@@ -245,6 +246,7 @@ struct ContentView: View {
 
     func beginTrainingMode() {
         trainingExitTask?.cancel()
+        TrainingAppDelegate.setTrainingOrientation(true)
         isTrainingModeExiting = false
         fullTrainingStartup = trainingStartupStyle == "full" || (trainingStartupStyle == "automatic" && !hasStartedTrainingMode)
         hasStartedTrainingMode = true
@@ -281,6 +283,7 @@ struct ContentView: View {
             }
             guard !Task.isCancelled else { return }
             isTrainingMode = false
+            TrainingAppDelegate.setTrainingOrientation(false)
             isTrainingModeExiting = false
             showFullLayout = false
         }

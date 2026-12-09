@@ -61,6 +61,25 @@ enum ShareShortcutLog {
 }
 
 final class TrainingAppDelegate: NSObject, UIApplicationDelegate {
+    static var orientationMask: UIInterfaceOrientationMask = .all
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        Self.orientationMask
+    }
+
+    @MainActor static func setTrainingOrientation(_ enabled: Bool) {
+        orientationMask = enabled ? .portrait : .all
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) where scene.activationState == .foregroundActive {
+            for window in scene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+            if enabled {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+            }
+        }
+        if !enabled { UIViewController.attemptRotationToDeviceOrientation() }
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         application.shortcutItems = [UIApplicationShortcutItem(type: TrainingShortcuts.shareToday,
             localizedTitle: "分享今日卡片", localizedSubtitle: nil,
