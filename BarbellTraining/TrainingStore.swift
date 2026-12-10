@@ -132,7 +132,7 @@ final class TrainingStore: ObservableObject {
         if let data = defaults.data(forKey: "customActions"), let saved = try? JSONDecoder().decode([String].self, from: data) { customActions = saved }
         if let data = defaults.data(forKey: "completedTrainings"), let saved = try? JSONDecoder().decode([CompletedTraining].self, from: data) { completedTrainings = saved }
         if let data = defaults.data(forKey: "activePlan"), let plan = try? JSONDecoder().decode(TrainingPlan.self, from: data), plan.isValid { activePlan = plan }
-        if let data = defaults.data(forKey: "planHistory"), let plans = try? JSONDecoder().decode([TrainingPlan].self, from: data) { planHistory = plans.filter { $0.isValid && $0.actions != nil } }
+        if let data = defaults.data(forKey: "planHistory"), let plans = try? JSONDecoder().decode([TrainingPlan].self, from: data) { planHistory = Array(plans.filter { $0.isValid && $0.actions != nil }.prefix(10)) }
         if let value = defaults.object(forKey: "barWeight") as? Double, value.isFinite, value > 0 { barWeight = value }
         if let data = defaults.data(forKey: "plates"), let saved = try? JSONDecoder().decode([Plate].self, from: data) {
             plates = saved
@@ -219,6 +219,7 @@ final class TrainingStore: ObservableObject {
         guard plan.actions != nil else { return }
         planHistory.removeAll { $0.id == plan.id }
         planHistory.insert(plan, at: 0)
+        if planHistory.count > 10 { planHistory = Array(planHistory.prefix(10)) }
     }
 
     static func actionKey(_ value: String) -> String {
@@ -330,7 +331,7 @@ final class TrainingStore: ObservableObject {
         activePlan = backup.activePlan
         completedTrainings = backup.completedTrainings ?? []
         if let actions = backup.customActions { customActions = actions }
-        planHistory = backup.planHistory ?? []
+        planHistory = Array((backup.planHistory ?? []).prefix(10))
     }
 
     private func save<T: Encodable>(_ value: T, key: String) {

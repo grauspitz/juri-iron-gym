@@ -237,6 +237,7 @@ struct TrainingPlanEntryForm: View {
             .alert("移除此动作？", isPresented: Binding(get: { actionToRemove != nil }, set: { if !$0 { actionToRemove = nil } })) {
                 Button("移除", role: .destructive) {
                     if let id = actionToRemove {
+                        logPlanReorder(event: "delete_confirmed", before: id.uuidString)
                         actions.removeAll { $0.id == id }
                         selections.removeValue(forKey: id)
                         weightInputs.removeValue(forKey: id)
@@ -244,7 +245,10 @@ struct TrainingPlanEntryForm: View {
                     }
                     actionToRemove = nil
                 }
-                Button("取消", role: .cancel) { actionToRemove = nil }
+                Button("取消", role: .cancel) {
+                    logPlanReorder(event: "delete_cancelled", before: actionToRemove?.uuidString ?? "")
+                    actionToRemove = nil
+                }
             } message: { Text("此动作将从当前计划中移除。") }
             .alert("使用历史计划？", isPresented: Binding(get: { historyToUse != nil }, set: { if !$0 { historyToUse = nil } })) {
                 Button("替换当前内容") {
@@ -268,34 +272,33 @@ struct TrainingPlanEntryForm: View {
     }
 
     private var normalBody: some View {
-        TrainingModalLayout(title: editing ? "编辑计划" : "开始训练", confirmTitle: editing ? "保存" : "开始训练", confirmDisabled: !valid,
-                            cancel: { if let cancel = cancel { cancel() } else { dismiss() } }, confirm: confirm) {
-            Form {
+        NavigationStack {
+        VStack(spacing: 0) {
+            HStack {
+                Text("训练计划")
+                    .font(.title2.bold())
+                Spacer()
                 if !editing && !store.planHistory.isEmpty {
-                    Section("历史计划") {
-                        DisclosureGroup("选择历史计划复用") {
-                            ForEach(store.planHistory, id: \.id) { plan in
-                                Button(historyTitle(plan)) { historyToUse = plan }
-                            }
+                    Menu {
+                        ForEach(store.planHistory, id: \.id) { plan in
+                            Button(historyTitle(plan)) { historyToUse = plan }
                         }
-                        Text("选择后可继续调整，确认开始时创建新计划。")
-                            .font(.footnote).foregroundColor(.secondary)
+                    } label: {
+                        Label("历史计划复用", systemImage: "clock.arrow.circlepath")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 12).frame(minHeight: 44)
+                            .background(Color.white, in: Capsule())
                     }
                 }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+            Form {
                 ForEach($actions) { $item in
                     VStack(alignment: .leading, spacing: 14) {
                         if !collapsedActions.contains(item.id) {
-                        HStack(spacing: 10) {
-                            dragHandle(item, color: .secondary)
-                            Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
-                                .font(.subheadline.weight(.semibold)).foregroundColor(.secondary)
-                            Spacer()
-                            Button { collapsedActions.insert(item.id) } label: {
-                                Image(systemName: "chevron.up").frame(width: 40, height: 44).contentShape(Rectangle())
-                            }.buttonStyle(.plain).foregroundColor(.secondary).accessibilityLabel("收起动作")
-                        }
-                        }
-                        if !collapsedActions.contains(item.id) {
+                            HStack(spacing: 10) {
+                            Text("\((actions.firstIndex { $0.id == item.id } ?? 0) + 1).")
+                                .font(.headline).foregroundColor(.primary)
                             TextField("选择或输入动作", text: Binding(
                                 get: { item.name },
                                 set: { name in
@@ -304,6 +307,10 @@ struct TrainingPlanEntryForm: View {
                                 }
                             )).foregroundColor(.black)
                                 .disabled(editing && store.completedCount(for: item) > 0)
+                                Button { collapsedActions.insert(item.id) } label: {
+                                    Image(systemName: "chevron.up").frame(width: 40, height: 44).contentShape(Rectangle())
+                                }.buttonStyle(.plain).foregroundColor(.secondary).accessibilityLabel("收起动作")
+                            }
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack {
                                     ForEach(TrainingStore.standardActions + store.customActions, id: \.self) { name in
@@ -316,8 +323,6 @@ struct TrainingPlanEntryForm: View {
                                     }
                                 }
                             }
-                            Stepper("目标组数：\(item.target) 组", value: $item.target, in: 1...999)
-                                .foregroundColor(.black).frame(minHeight: 48)
                             Picker("组别", selection: Binding(
                                 get: { item.groupType ?? .working },
                                 set: { item.groupType = $0 }
@@ -326,6 +331,8 @@ struct TrainingPlanEntryForm: View {
                                     Text(type.rawValue).tag(type)
                                 }
                             }.pickerStyle(.segmented).frame(minHeight: 44)
+                            Stepper("目标组数：\(item.target) 组", value: $item.target, in: 1...999)
+                                .foregroundColor(.black).frame(minHeight: 48)
                             Stepper("每组次数：\(item.reps ?? defaultReps) 次", value: Binding(
                                 get: { item.reps ?? defaultReps },
                                 set: { item.reps = $0 }
@@ -355,11 +362,8 @@ struct TrainingPlanEntryForm: View {
                             }
                         } else {
                             HStack(spacing: 10) {
-                                    dragHandle(item, color: .secondary)
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text("动作 \((actions.firstIndex { $0.id == item.id } ?? 0) + 1)")
-                                            .font(.caption.weight(.semibold)).foregroundColor(.secondary)
-                                        Text(item.name.isEmpty ? "未填写动作" : item.name)
+                                        Text("\((actions.firstIndex { $0.id == item.id } ?? 0) + 1). \(item.name.isEmpty ? "未填写动作" : item.name)")
                                             .font(.headline).foregroundColor(.primary)
                                         Text("\((item.groupType ?? .working).rawValue) · \(item.target) 组 × \(item.reps ?? defaultReps) 次 · \((item.weightKg ?? store.total).formattedWeight) kg")
                                             .font(.footnote)
@@ -373,26 +377,36 @@ struct TrainingPlanEntryForm: View {
                             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                         }
                     }
-                    .onDrop(of: [UTType.text], delegate: PlanActionDropDelegate(target: item.id, actions: $actions, draggedAction: $draggedAction))
+                    .padding(.leading, actions.count > 1 ? 36 : 0)
+                    .overlay(alignment: .leading) {
+                        if actions.count > 1 && !(editing && store.completedCount(for: item) > 0) {
+                            Button {
+                                logPlanReorder(event: "delete_button_tapped", before: item.id.uuidString)
+                                actionToRemove = item.id
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .font(.system(size: 20))
+                                    .foregroundColor(TrainingTheme.accent.opacity(0.75))
+                                    .frame(width: 36, height: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityLabel("删除动作")
+                        }
+                    }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if actions.count > 1 && !(editing && store.completedCount(for: item) > 0) {
-                            Button(role: .destructive) { actionToRemove = item.id } label: {
+                            Button(role: .destructive) {
+                                logPlanReorder(event: "swipe_delete_tapped", before: item.id.uuidString)
+                                actionToRemove = item.id
+                            } label: {
                                 Label("删除", systemImage: "trash")
                             }
                         }
                     }
                 }
-                Button {
-                    let action = TrainingPlanAction(name: "", target: 1, reps: defaultReps, weightKg: store.total, groupType: .working)
-                    selections[action.id] = store.selected
-                    actions.append(action)
-                } label: {
-                    Label("添加动作", systemImage: "plus.circle.fill")
-                        .font(.subheadline.weight(.semibold)).foregroundColor(TrainingTheme.accent)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .center).contentShape(Rectangle())
+                .onMove { offsets, destination in
+                    let before = actions.map { "\($0.id.uuidString):\($0.name)" }.joined(separator: " | ")
+                    actions.move(fromOffsets: offsets, toOffset: destination)
+                    logPlanReorder(event: "move", source: offsets.map(String.init).joined(separator: ","), destination: destination, before: before)
                 }
-                    .buttonStyle(.plain)
-                    .disabled(actions.count >= 20)
                 if !valid {
                     Text(hasUncorrectedWeight ? "输入重量后，请点击库存矫正。" : "请填写每个动作。")
                         .foregroundColor(.secondary)
@@ -404,7 +418,51 @@ struct TrainingPlanEntryForm: View {
             }
             .buttonStyle(TrainingModalButtonStyle())
             .tint(TrainingTheme.accent)
+            .environment(\.editMode, .constant(.active))
+            .onAppear { logPlanReorder(event: "list_appeared") }
+        }
+        .background(Color(UIColor.systemGroupedBackground))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { if let cancel = cancel { cancel() } else { dismiss() } } label: {
+                    Label("取消", systemImage: "xmark")
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(action: confirm) {
+                    Label(editing ? "保存" : "开始训练", systemImage: editing ? "checkmark" : "play.fill")
+                }.disabled(!valid)
+            }
+            ToolbarItem(placement: .bottomBar) {
+                Button {
+                    let action = TrainingPlanAction(name: "", target: 1, reps: defaultReps, weightKg: store.total, groupType: .working)
+                    selections[action.id] = store.selected
+                    actions.append(action)
+                } label: {
+                    Label("添加动作", systemImage: "plus")
+                }
+                .disabled(actions.count >= 20)
+            }
+        }
+        .tint(TrainingTheme.accent)
+        .preferredColorScheme(.light)
+        }
+    }
 
+    private func logPlanReorder(event: String, source: String = "", destination: Int = -1, before: String = "") {
+        let payload: [String: Any] = [
+            "plan_reorder_event": event,
+            "editing": editing,
+            "action_count": actions.count,
+            "source_indices": source,
+            "destination_index": destination,
+            "before": before,
+            "after": actions.map { "\($0.id.uuidString):\($0.name)" }.joined(separator: " | ")
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) {
+            print(line)
         }
     }
 
