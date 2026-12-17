@@ -225,10 +225,18 @@ struct RestActivityWidget: Widget {
                 DynamicIslandExpandedRegion(.leading) { Text("组间休息").font(.custom("ZCOOLQingKeHuangYou-Regular", size: 14)).shadow(color: Color(red: 0.25, green: 0.95, blue: 1).opacity(0.85), radius: 1, x: -0.7, y: -0.5).shadow(color: Color(red: 1, green: 0.25, blue: 0.8).opacity(0.85), radius: 1, x: 0.8, y: 0.6).shadow(color: purple.opacity(0.8), radius: 4).foregroundStyle(lavender) }
                 DynamicIslandExpandedRegion(.trailing) { restTime(context.state).font(.custom("Orbitron-Regular", size: 14)).shadow(color: Color.cyan.opacity(0.95), radius: 1).shadow(color: Color.cyan.opacity(0.85), radius: 4).monospacedDigit() }
                 DynamicIslandExpandedRegion(.bottom) { Text("\(context.state.action) · 当前设置 \(context.state.weight, specifier: "%.2f") kg × \(context.state.reps) 次").font(.custom("ZCOOLQingKeHuangYou-Regular", size: 13)).shadow(color: Color(red: 0.25, green: 0.95, blue: 1).opacity(0.85), radius: 1, x: -0.7, y: -0.5).shadow(color: Color(red: 1, green: 0.25, blue: 0.8).opacity(0.85), radius: 1, x: 0.8, y: 0.6).shadow(color: purple.opacity(0.8), radius: 4) }
-            } compactLeading: { Image(systemName: "dumbbell.fill").foregroundStyle(purple) }
-            compactTrailing: { restTime(context.state).font(.custom("Orbitron-Regular", size: 10)).shadow(color: Color.cyan.opacity(0.95), radius: 1).shadow(color: Color.cyan.opacity(0.85), radius: 4).monospacedDigit() }
-            minimal: { Image(systemName: "timer").foregroundStyle(purple) }
+            } compactLeading: { Image(systemName: "dumbbell.fill").fontWeight(.bold).foregroundStyle(purple) }
+            compactTrailing: { islandRestTime(context.state, size: 10) }
+            minimal: { islandRestTime(context.state, size: 10) }
         }
+    }
+    private func islandRestTime(_ state: RestActivityAttributes.ContentState, size: CGFloat) -> some View {
+        restTime(state)
+            .font(.system(size: size, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(purple)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
     }
     @ViewBuilder private func restTime(_ state: RestActivityAttributes.ContentState) -> some View {
         if let seconds = state.pausedSeconds { Text(String(format: "%02d:%02d", seconds / 60, seconds % 60)) }
