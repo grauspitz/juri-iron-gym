@@ -131,8 +131,16 @@ final class TrainingStore: ObservableObject {
     init() {
         if let data = defaults.data(forKey: "customActions"), let saved = try? JSONDecoder().decode([String].self, from: data) { customActions = saved }
         if let data = defaults.data(forKey: "completedTrainings"), let saved = try? JSONDecoder().decode([CompletedTraining].self, from: data) { completedTrainings = saved }
+        if let data = defaults.data(forKey: "planHistory") {
+            if let plans = try? JSONDecoder().decode([TrainingPlan].self, from: data) {
+                let validPlans = plans.filter { $0.isValid && $0.actions != nil }
+                if validPlans.count != plans.count { preservePlanHistory(data, reason: "invalid_plan") }
+                planHistory = Array(validPlans.prefix(10))
+            } else {
+                preservePlanHistory(data, reason: "decode_failed")
+            }
+        }
         if let data = defaults.data(forKey: "activePlan"), let plan = try? JSONDecoder().decode(TrainingPlan.self, from: data), plan.isValid { activePlan = plan }
-        if let data = defaults.data(forKey: "planHistory"), let plans = try? JSONDecoder().decode([TrainingPlan].self, from: data) { planHistory = Array(plans.filter { $0.isValid && $0.actions != nil }.prefix(10)) }
         if let value = defaults.object(forKey: "barWeight") as? Double, value.isFinite, value > 0 { barWeight = value }
         if let data = defaults.data(forKey: "plates"), let saved = try? JSONDecoder().decode([Plate].self, from: data) {
             plates = saved
@@ -140,7 +148,6 @@ final class TrainingStore: ObservableObject {
         if let data = defaults.data(forKey: "sets"), let saved = try? JSONDecoder().decode([TrainingSet].self, from: data) {
             sets = saved
         }
-        save(planHistory, key: "planHistory")
     }
 
     var total: Double {
@@ -217,9 +224,33 @@ final class TrainingStore: ObservableObject {
 
     private func rememberPlan(_ plan: TrainingPlan) {
         guard plan.actions != nil else { return }
-        planHistory.removeAll { $0.id == plan.id }
-        planHistory.insert(plan, at: 0)
-        if planHistory.count > 10 { planHistory = Array(planHistory.prefix(10)) }
+        var plans = planHistory
+        if let data = defaults.data(forKey: "planHistory") {
+            if let stored = try? JSONDecoder().decode([TrainingPlan].self, from: data) {
+                if stored.contains(where: { !$0.isValid || $0.actions == nil }) { preservePlanHistory(data, reason: "invalid_plan_before_save") }
+                for saved in stored where saved.isValid && saved.actions != nil && !plans.contains(where: { $0.id == saved.id }) {
+                    plans.append(saved)
+                }
+            } else {
+                preservePlanHistory(data, reason: "decode_failed_before_save")
+            }
+        }
+        plans.removeAll { $0.id == plan.id }
+        plans.insert(plan, at: 0)
+        planHistory = Array(plans.prefix(10))
+        logPlanHistory("remember", count: planHistory.count)
+    }
+
+    private func preservePlanHistory(_ data: Data, reason: String) {
+        let key = "planHistoryRecovery.\(UUID().uuidString)"
+        defaults.set(data, forKey: key)
+        logPlanHistory(reason, count: 0, recoveryKey: key)
+    }
+
+    private func logPlanHistory(_ event: String, count: Int, recoveryKey: String = "") {
+        let payload: [String: Any] = ["plan_history_event": event, "count": count, "recovery_key": recoveryKey]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) { print(line) }
     }
 
     static func actionKey(_ value: String) -> String {
@@ -328,10 +359,11 @@ final class TrainingStore: ObservableObject {
         barWeight = backup.barWeight
         selected.removeAll()
         celebrationID = nil
-        activePlan = backup.activePlan
         completedTrainings = backup.completedTrainings ?? []
         if let actions = backup.customActions { customActions = actions }
-        planHistory = Array((backup.planHistory ?? []).prefix(10))
+        if let history = backup.planHistory { planHistory = Array(history.prefix(10)) }
+        activePlan = backup.activePlan
+        logPlanHistory(backup.planHistory == nil ? "restore_without_history" : "restore_history", count: planHistory.count)
     }
 
     private func save<T: Encodable>(_ value: T, key: String) {
