@@ -227,8 +227,27 @@ struct RestActivityWidget: Widget {
                 DynamicIslandExpandedRegion(.bottom) { Text("\(context.state.action) · 当前设置 \(context.state.weight, specifier: "%.2f") kg × \(context.state.reps) 次").font(.custom("ZCOOLQingKeHuangYou-Regular", size: 13)).shadow(color: Color(red: 0.25, green: 0.95, blue: 1).opacity(0.85), radius: 1, x: -0.7, y: -0.5).shadow(color: Color(red: 1, green: 0.25, blue: 0.8).opacity(0.85), radius: 1, x: 0.8, y: 0.6).shadow(color: purple.opacity(0.8), radius: 4) }
             } compactLeading: { Image(systemName: "dumbbell.fill").fontWeight(.bold).foregroundStyle(purple) }
             compactTrailing: { islandRestTime(context.state, size: 10) }
-            minimal: { islandRestTime(context.state, size: 10) }
+            minimal: { minimalRestTime(context.state) }
         }
+    }
+    private func minimalRestTime(_ state: RestActivityAttributes.ContentState) -> some View {
+        ZStack {
+            Circle().stroke(purple.opacity(0.25), lineWidth: 2)
+            if let total = state.totalDuration, total > 0 {
+                if let seconds = state.pausedSeconds {
+                    Circle().trim(from: 0, to: min(1, max(0, CGFloat(seconds) / CGFloat(total))))
+                        .stroke(purple, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                } else if let deadline = state.deadline {
+                    ProgressView(timerInterval: deadline.addingTimeInterval(-Double(total))...deadline, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
+                        .progressViewStyle(.circular)
+                        .tint(purple)
+                }
+            }
+            islandRestTime(state, size: 9)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
+        .aspectRatio(1, contentMode: .fit)
     }
     private func islandRestTime(_ state: RestActivityAttributes.ContentState, size: CGFloat) -> some View {
         restTime(state)
@@ -240,7 +259,7 @@ struct RestActivityWidget: Widget {
     }
     @ViewBuilder private func restTime(_ state: RestActivityAttributes.ContentState) -> some View {
         if let seconds = state.pausedSeconds { Text(String(format: "%02d:%02d", seconds / 60, seconds % 60)) }
-        else if let deadline = state.deadline { Text(timerInterval: Date.distantPast...deadline, countsDown: true).frame(maxWidth: 75) }
+        else if let deadline = state.deadline { Text(timerInterval: Date.distantPast...deadline, countsDown: true).multilineTextAlignment(.center) }
         else { Text("--:--") }
     }
 }

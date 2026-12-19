@@ -38,8 +38,8 @@ import UserNotifications
         return state
     }
 
-    func syncRest(deadline: Date?, paused: Int?, action: String, weight: Double, reps: Int) {
-        let state = RestActivityAttributes.ContentState(deadline: deadline, pausedSeconds: paused, action: action, weight: weight, reps: reps)
+    func syncRest(deadline: Date?, paused: Int?, totalDuration: Int, action: String, weight: Double, reps: Int) {
+        let state = RestActivityAttributes.ContentState(deadline: deadline, pausedSeconds: paused, totalDuration: totalDuration, action: action, weight: weight, reps: reps)
         if deadline != nil || paused != nil {
             if let data = try? JSONEncoder().encode(state) { defaults?.set(data, forKey: restKey) }
         } else { defaults?.removeObject(forKey: restKey) }

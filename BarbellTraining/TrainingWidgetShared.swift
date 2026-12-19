@@ -28,6 +28,7 @@ struct RestActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var deadline: Date?
         var pausedSeconds: Int?
+        var totalDuration: Int?
         var action: String
         var weight: Double
         var reps: Int

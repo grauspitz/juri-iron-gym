@@ -188,6 +188,7 @@ struct ContentView: View {
         }
         .onChange(of: restDeadline) { _ in syncRestActivity() }
         .onChange(of: pausedRestSeconds) { _ in syncRestActivity() }
+        .onChange(of: restTotalDuration) { _ in syncRestActivity() }
         .onChange(of: store.activePlan?.id) { planID in
             if planID == nil {
                 restDeadline = nil
@@ -299,7 +300,7 @@ struct ContentView: View {
     }
 
     func syncRestActivity() {
-        TrainingWidgetBridge.shared.syncRest(deadline: restDeadline, paused: pausedRestSeconds,
+        TrainingWidgetBridge.shared.syncRest(deadline: restDeadline, paused: pausedRestSeconds, totalDuration: restTotalDuration,
                                              action: note, weight: store.total, reps: reps)
     }
 
