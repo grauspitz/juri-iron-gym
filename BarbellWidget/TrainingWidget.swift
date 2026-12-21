@@ -231,23 +231,25 @@ struct RestActivityWidget: Widget {
         }
     }
     private func minimalRestTime(_ state: RestActivityAttributes.ContentState) -> some View {
-        ZStack {
-            Circle().stroke(purple.opacity(0.25), lineWidth: 2)
-            if let total = state.totalDuration, total > 0 {
-                if let seconds = state.pausedSeconds {
-                    Circle().trim(from: 0, to: min(1, max(0, CGFloat(seconds) / CGFloat(total))))
-                        .stroke(purple, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                } else if let deadline = state.deadline {
-                    ProgressView(timerInterval: deadline.addingTimeInterval(-Double(total))...deadline, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
-                        .progressViewStyle(.circular)
-                        .tint(purple)
+        Group {
+            if let total = state.totalDuration, total > 0, let seconds = state.pausedSeconds {
+                ProgressView(value: min(1, max(0, Double(seconds) / Double(total)))) {
+                    EmptyView()
+                } currentValueLabel: {
+                    islandRestTime(state, size: 9)
                 }
+            } else if let total = state.totalDuration, total > 0, let deadline = state.deadline {
+                ProgressView(timerInterval: deadline.addingTimeInterval(-Double(total))...deadline, countsDown: true) {
+                    EmptyView()
+                } currentValueLabel: {
+                    islandRestTime(state, size: 9)
+                }
+            } else {
+                islandRestTime(state, size: 9)
             }
-            islandRestTime(state, size: 9)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
-        .aspectRatio(1, contentMode: .fit)
+        .progressViewStyle(.circular)
+        .tint(purple)
     }
     private func islandRestTime(_ state: RestActivityAttributes.ContentState, size: CGFloat) -> some View {
         restTime(state)

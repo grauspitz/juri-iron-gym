@@ -3,6 +3,18 @@ import CoreText
 import UIKit
 import OSLog
 
+// 实机重新签名与安装：
+// 1. 连接并解锁 iPhone，在 Xcode 的 Settings > Accounts 登录开发者账号。
+// 2. 打开项目，检查 BarbellTraining 和 BarbellWidget 的 Signing & Capabilities，
+//    确认均启用自动签名且选择正确的 Team。
+// 3. 如果自动签名继续使用即将过期的描述文件，先备份主应用和小组件对应的
+//    本地描述文件，再移出 ~/Library/Developer/Xcode/UserData/Provisioning Profiles，
+//    让 Xcode 重新生成。
+//    保留其他项目的描述文件；操作后恢复备份，不覆盖新生成的文件。
+// 4. 选择连接的 iPhone，构建并安装应用；如果构建仍引用已移出的描述文件，
+//    使用新的 DerivedData 目录重新构建。安装时不要先卸载已有应用。
+// 5. 检查构建产物中主应用及 PlugIns/BarbellWidget.appex 的 embedded.mobileprovision，
+//    确认 ExpirationDate 已更新，并确认实机安装成功。
 @main
 struct BarbellTrainingApp: App {
     @UIApplicationDelegateAdaptor(TrainingAppDelegate.self) private var appDelegate
